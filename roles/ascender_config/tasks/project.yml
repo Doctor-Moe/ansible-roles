@@ -134,4 +134,3 @@
   loop_control:
     loop_var: ascender_template
     label: "{{ ascender_template.name }}"
-

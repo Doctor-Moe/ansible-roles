@@ -1,5 +1,7 @@
 # Ansible roles
 
+[![lint](https://github.com/Doctor-Moe/ansible-roles/actions/workflows/lint.yml/badge.svg)](https://github.com/Doctor-Moe/ansible-roles/actions/workflows/lint.yml)
+
 Idempotent Ansible roles that reconcile appliances and services through their REST APIs: an OPNsense firewall pair, identity and storage products, and CI tooling. Each role is self-contained, documents its variables and an example in its README, and honours check mode.
 
 ## Roles

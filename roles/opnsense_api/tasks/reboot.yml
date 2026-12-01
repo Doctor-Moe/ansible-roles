@@ -72,7 +72,7 @@
           changed_when: false
 
         # The probe goes through the API endpoint, so only the firewall meant can answer (curl prints 000 otherwise).
-        - name: Wait for the firewall to go down
+        - name: Wait for the firewall to go down  # noqa command-instead-of-module
           ansible.builtin.command: "curl -k -s -o /dev/null --max-time 2 -w %{http_code} https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/core/firmware/status"
           register: _oa_down
           failed_when: false

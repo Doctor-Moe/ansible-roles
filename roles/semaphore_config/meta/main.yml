@@ -5,7 +5,6 @@ galaxy_info:
     Declares Semaphore UI projects (keys, repositories, inventories,
     variable groups, task templates and their survey variables) and brings
     a running Semaphore to match, through its API.
-  company: false
   license: MIT
   min_ansible_version: "2.15"
   platforms:

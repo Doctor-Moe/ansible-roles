@@ -7,7 +7,7 @@
   vars:
     rest_endpoint_timeout: 5
 
-- name: Ask the API
+- name: Ask the API  # noqa command-instead-of-module
   ansible.builtin.command: "curl -k -s -o /dev/null --max-time 3 -w %{http_code} https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/core/firmware/status"
   register: _oa_probe
   failed_when: false

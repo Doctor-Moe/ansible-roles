@@ -1,0 +1,26 @@
+---
+skip_list:
+  - meta-incorrect
+  - meta-no-info
+  - line-length
+  - yaml[line-length]
+  - comments
+  - role-name
+  - git-latest
+  - ignore-errors
+  - literal-compare
+  - no-handler
+  - name[template]
+  - name[missing]
+  - name[prefix]
+  - var-naming[no-role-prefix]
+
+enable_list:
+  - args
+  - empty-string-compare
+  - no-log-password
+  - no-same-owner
+  - galaxy-version-incorrect
+  - yaml
+
+write_list: ["none"]

@@ -5,7 +5,6 @@ galaxy_info:
     Declares Ascender (or AWX) organizations, credentials, projects, inventories,
     job templates, surveys and schedules and brings a running controller to match,
     through its API.
-  company: false
   license: MIT
   min_ansible_version: "2.15"
   platforms:
