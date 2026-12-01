@@ -1,0 +1,35 @@
+---
+# Declares only 'freeipa_config_only_users' and their groups: the other lists are emptied for this run, so the rest of the directory is not touched.
+# Test users get no login shell, so a test account holding a privileged role gets no shell on the hosts.
+- name: "Declare only listed users and their groups"
+  vars:
+    freeipa_config_idranges: []
+    freeipa_config_hbac_rules: []
+    freeipa_config_hbac_disable_allow_all: false
+    freeipa_config_sysaccounts: []
+    freeipa_config_samba_users: []
+    freeipa_config_pwpolicies: []
+    freeipa_config_groups_absent: []
+    freeipa_config_users: >-
+      {% set res = [] -%}
+      {% for u in freeipa_config_only_users -%}
+      {% set _ = res.append({'name': u.name, 'first': 'SSO', 'last': u.name, 'email': [u.name ~ '@' ~ freeipa_config_only_users_domain], 'shell': '/sbin/nologin', 'update_password': u.update_password | d('on_create')}) -%}
+      {% endfor -%}
+      {{ [] if freeipa_config_only_users_state == 'absent' else res }}
+    freeipa_config_groups: >-
+      {% set res = [] -%}
+      {% for g in freeipa_config_only_users | map(attribute='groups') | flatten | unique -%}
+      {% set _ = res.append({'name': g, 'user': freeipa_config_only_users | selectattr('groups', 'contains', g) | map(attribute='name') | list}) -%}
+      {% endfor -%}
+      {{ [] if freeipa_config_only_users_state == 'absent' else res }}
+    freeipa_config_users_absent: >-
+      {{ freeipa_config_only_users | map(attribute='name') | list if freeipa_config_only_users_state == 'absent' else [] }}
+  ansible.builtin.include_tasks:
+    file: main.yml
+    apply:
+      tags:
+        - main
+  tags:
+    - main
+
+# vim: ft=yaml.ansible

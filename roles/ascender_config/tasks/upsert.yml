@@ -1,0 +1,87 @@
+---
+# Input: _ep (API collection), _name, _lookup (query fields that identify the object), _body (fields to hold),
+# _write_only (fields the API never returns), _secret (hide the body from the log).
+# Output: _ascender_id and the entry '<_ep>/<_name>' of ascender_config_ids.
+
+- name: "Look up {{ _ep }} {{ _name }}"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/{{ _ep }}/?{{ _lookup | urlencode }}"
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    return_content: true
+  register: _found
+  check_mode: false
+  no_log: true
+  changed_when: false
+
+- name: "Fail on an ambiguous lookup of {{ _ep }} {{ _name }}"
+  ansible.builtin.assert:
+    that: _found.json.count | int <= 1
+    fail_msg: "{{ _found.json.count }} objects match {{ _lookup }} in {{ _ep }}"
+
+- name: "Read the stored object {{ _ep }} {{ _name }}"
+  ansible.builtin.set_fact:
+    _existing: "{{ _found.json.results[0] | default({}) }}"
+  no_log: "{{ _secret | default(false) }}"
+
+- name: "Create {{ _ep }} {{ _name }}"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/{{ _ep }}/"
+    method: POST
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    body_format: json
+    body: "{{ _lookup | combine(_body) }}"
+    status_code: 201
+    return_content: true
+  register: _created
+  changed_when: true
+  when: _found.json.count | int == 0
+  no_log: "{{ _secret | default(false) }}"
+
+- name: "Compare fields of {{ _ep }} {{ _name }}"
+  ansible.builtin.set_fact:
+    _changed_keys: "{{ _body | ascender_changed_fields(_existing, _write_only | default([])) }}"
+  when: _found.json.count | int == 1
+  no_log: "{{ _secret | default(false) }}"
+
+- name: "Name fields to update in {{ _ep }} {{ _name }}"
+  ansible.builtin.debug:
+    msg: "{{ _changed_keys | join(', ') }}"
+    verbosity: 1
+  when:
+    - _found.json.count | int == 1
+    - _changed_keys | length > 0
+
+- name: "Update {{ _ep }} {{ _name }}"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/{{ _ep }}/{{ _existing.id }}/"
+    method: PATCH
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    body_format: json
+    body: "{{ _body | dict2items | selectattr('key', 'in', _changed_keys) | items2dict }}"
+    status_code: 200
+  changed_when: true
+  when:
+    - _found.json.count | int == 1
+    - _changed_keys | length > 0
+  no_log: "{{ _secret | default(false) }}"
+
+- name: "Record the identifier of {{ _ep }} {{ _name }}"
+  ansible.builtin.set_fact:
+    _ascender_id: "{{ (_created.json.id if _created is not skipped else _existing.id | default(0)) | int }}"
+    ascender_config_ids: >-
+      {{ ascender_config_ids | default({}) | combine({_ep ~ '/' ~ _name:
+         (_created.json.id if _created is not skipped else _existing.id | default(0)) | int}) }}
+
+# vim: ft=yaml.ansible

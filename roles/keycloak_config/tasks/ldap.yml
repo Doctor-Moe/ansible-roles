@@ -1,0 +1,99 @@
+---
+# Mappers not listed here are removed by the module: the standard user
+# attributes must be declared too.
+- name: "Declare the LDAP federation"
+  when: keycloak_config_ldap_url | length > 0
+  delegate_to: localhost
+  run_once: true
+  middleware_automation.keycloak.keycloak_user_federation:
+    realm: "{{ keycloak_config_realm }}"
+    name: "{{ keycloak_config_ldap_name }}"
+    provider_id: ldap
+    provider_type: org.keycloak.storage.UserStorageProvider
+    bind_credential_update_mode: >-
+      {{ keycloak_config_ldap_bind_credential_update_mode }}
+    config:
+      enabled: true
+      priority: 0
+      vendor: "{{ keycloak_config_ldap_vendor }}"
+      connectionUrl: "{{ keycloak_config_ldap_url | join(' ') }}"
+      authType: simple
+      bindDn: "{{ keycloak_config_ldap_bind_dn }}"
+      bindCredential: "{{ keycloak_config_ldap_bind_password }}"
+      usersDn: "{{ keycloak_config_ldap_users_dn }}"
+      uuidLDAPAttribute: "{{ keycloak_config_ldap_uuid_attribute }}"
+      usernameLDAPAttribute: "{{ keycloak_config_ldap_username_attribute }}"
+      rdnLDAPAttribute: "{{ keycloak_config_ldap_rdn_attribute }}"
+      userObjectClasses: "{{ keycloak_config_ldap_user_object_classes }}"
+      editMode: READ_ONLY
+      syncRegistrations: false
+      importEnabled: true
+      trustEmail: "{{ keycloak_config_ldap_trust_email }}"
+      # Keycloak stores this default; declared so the comparison is stable.
+      krbPrincipalAttribute: krbPrincipalName
+      useTruststoreSpi: ldapsOnly
+      startTls: false
+      pagination: true
+      searchScope: "1"
+      cachePolicy: DEFAULT
+    mappers:
+      - name: username
+        providerId: user-attribute-ldap-mapper
+        providerType: org.keycloak.storage.ldap.mappers.LDAPStorageMapper
+        config:
+          user.model.attribute: username
+          ldap.attribute: "{{ keycloak_config_ldap_username_attribute }}"
+          read.only: "true"
+          always.read.value.from.ldap: "false"
+          is.mandatory.in.ldap: "true"
+      - name: email
+        providerId: user-attribute-ldap-mapper
+        providerType: org.keycloak.storage.ldap.mappers.LDAPStorageMapper
+        config:
+          user.model.attribute: email
+          ldap.attribute: mail
+          read.only: "true"
+          always.read.value.from.ldap: "true"
+          is.mandatory.in.ldap: "false"
+      - name: first name
+        providerId: user-attribute-ldap-mapper
+        providerType: org.keycloak.storage.ldap.mappers.LDAPStorageMapper
+        config:
+          user.model.attribute: firstName
+          ldap.attribute: givenName
+          read.only: "true"
+          always.read.value.from.ldap: "true"
+          is.mandatory.in.ldap: "false"
+      - name: last name
+        providerId: user-attribute-ldap-mapper
+        providerType: org.keycloak.storage.ldap.mappers.LDAPStorageMapper
+        config:
+          user.model.attribute: lastName
+          ldap.attribute: sn
+          read.only: "true"
+          always.read.value.from.ldap: "true"
+          is.mandatory.in.ldap: "false"
+      # Members of nested groups count. FreeIPA lists them in 'memberOf'.
+      # The '_RECURSIVELY' strategy needs an Active Directory rule that 389-ds lacks.
+      - name: groups
+        providerId: group-ldap-mapper
+        providerType: org.keycloak.storage.ldap.mappers.LDAPStorageMapper
+        config:
+          groups.dn: "{{ keycloak_config_ldap_groups_dn }}"
+          group.name.ldap.attribute: cn
+          group.object.classes: >-
+            {{ keycloak_config_ldap_group_object_classes }}
+          preserve.group.inheritance: "false"
+          ignore.missing.groups: "true"
+          membership.ldap.attribute: member
+          membership.attribute.type: DN
+          membership.user.ldap.attribute: >-
+            {{ keycloak_config_ldap_username_attribute }}
+          mode: READ_ONLY
+          user.roles.retrieve.strategy: GET_GROUPS_FROM_USER_MEMBEROF_ATTRIBUTE
+          memberof.ldap.attribute: memberOf
+          drop.non.existing.groups.during.sync: "false"
+          groups.path: /
+  no_log: true
+
+# vim: ft=yaml.ansible

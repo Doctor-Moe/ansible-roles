@@ -1,0 +1,88 @@
+---
+# Sets on localhost the OPNsense API endpoint and its Authorization header, for the target firewall.
+# On macOS the API is reached through a tunnel that stays up. See the README, Design notes.
+- name: "Gather minimal facts on localhost (OS family only), if not already known"
+  when: hostvars['localhost'].ansible_facts.os_family is not defined
+  delegate_to: localhost
+  delegate_facts: true
+  become: false
+  run_once: true
+  ansible.builtin.setup:
+    gather_subset:
+      - "!all"
+      - "!min"
+      - distribution
+
+- name: "Work out which firewall the API is reached on"
+  delegate_to: localhost
+  delegate_facts: true
+  become: false
+  run_once: true
+  ansible.builtin.set_fact:
+    opnsense_rest_target: "{{ opnsense_target | d(groups['opnsense'] | first) }}"
+    opnsense_rest_host: >-
+      {{ hostvars[opnsense_target | d(groups['opnsense'] | first)].ansible_host
+      | d((opnsense_target | d(groups['opnsense'] | first)) ~ '.' ~ domain_name) }}
+    opnsense_rest_tunnel_port: >-
+      {{ hostvars[opnsense_target | d(groups['opnsense'] | first)].rest_endpoint_tunnel_port
+      | d(rest_endpoint_opnsense_tunnel_port) }}
+    opnsense_rest_ssh_args: "{{ hostvars[opnsense_target | d(groups['opnsense'] | first)].ansible_ssh_common_args | d('') }}"
+    opnsense_rest_use_tunnel: >-
+      {{ hostvars['localhost'].ansible_facts.os_family | d('') == 'Darwin'
+      and not (hostvars[opnsense_target | d(groups['opnsense'] | first)].rest_endpoint_direct | d(false) | bool) }}
+
+- name: "Ensure an ssh tunnel to the OPNsense REST API is up (macOS control node only)"
+  when: hostvars['localhost'].opnsense_rest_use_tunnel | bool
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+  ignore_errors: true
+  changed_when: false
+  vars:
+    rest_endpoint_ssh_key: "{{ ansible_private_key_file | d('') | regex_replace('^~', '$HOME') }}"
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      ssh -S /tmp/opnsense-rest-tunnel-{{ hostvars['localhost'].opnsense_rest_tunnel_port }}.sock -O check "{{ rest_endpoint_opnsense_ssh_user }}@{{ hostvars['localhost'].opnsense_rest_host }}" >/dev/null 2>&1 && exit 0
+      if lsof -nP -iTCP:{{ hostvars['localhost'].opnsense_rest_tunnel_port }} -sTCP:LISTEN >/dev/null 2>&1; then
+        echo "port {{ hostvars['localhost'].opnsense_rest_tunnel_port }} is held by a listener that is not this tunnel" >&2
+        exit 1
+      fi
+      tcmd=""
+      if command -v timeout >/dev/null 2>&1; then tcmd="timeout {{ rest_endpoint_timeout }}"
+      elif command -v gtimeout >/dev/null 2>&1; then tcmd="gtimeout {{ rest_endpoint_timeout }}"; fi
+      $tcmd ssh -f -N -M -S /tmp/opnsense-rest-tunnel-{{ hostvars['localhost'].opnsense_rest_tunnel_port }}.sock \
+          -o ConnectTimeout=10 -o BatchMode=yes -o ExitOnForwardFailure=yes \
+          {{ ('-o IdentitiesOnly=yes -i "' ~ rest_endpoint_ssh_key ~ '"') if rest_endpoint_ssh_key | length > 0 else '' }} \
+          {{ hostvars['localhost'].opnsense_rest_ssh_args }} \
+          -L "127.0.0.1:{{ hostvars['localhost'].opnsense_rest_tunnel_port }}:{{ hostvars['localhost'].opnsense_rest_host }}:443" \
+          "{{ rest_endpoint_opnsense_ssh_user }}@{{ hostvars['localhost'].opnsense_rest_host }}"
+    executable: /bin/sh
+
+- name: "Compute the effective OPNsense REST API endpoint for this control node"
+  delegate_to: localhost
+  delegate_facts: true
+  become: false
+  run_once: true
+  ansible.builtin.set_fact:
+    opnsense_rest_api_host: >-
+      {{ '127.0.0.1' if (hostvars['localhost'].opnsense_rest_use_tunnel | bool)
+         else hostvars['localhost'].opnsense_rest_host }}
+    opnsense_rest_api_port: >-
+      {{ hostvars['localhost'].opnsense_rest_tunnel_port if (hostvars['localhost'].opnsense_rest_use_tunnel | bool) else 443 }}
+    opnsense_rest_validate_certs: >-
+      {{ false if (hostvars['localhost'].ansible_facts.os_family | d('') == 'Darwin') else true }}
+
+- name: "Compute the Authorization header of the OPNsense REST API"
+  delegate_to: localhost
+  delegate_facts: true
+  become: false
+  run_once: true
+  no_log: true
+  ansible.builtin.set_fact:
+    opnsense_rest_auth: >-
+      Basic {{ (hostvars[hostvars['localhost'].opnsense_rest_target].opnsense_api_key | d('') ~ ':'
+      ~ hostvars[hostvars['localhost'].opnsense_rest_target].opnsense_api_secret | d('')) | b64encode }}
+
+# vim: ft=yaml.ansible

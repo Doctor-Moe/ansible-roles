@@ -1,0 +1,7 @@
+#!/bin/sh
+# Config syshook: push the saved configuration to the peer, whichever tool saved it (the web interface does it itself, the API does not).
+# A node without a synchronisation target exits inside rc.filter_synchronize, so the peer never pushes back. One detached run absorbs a burst of saves.
+lock=/var/run/hasync-hook.lock
+mkdir "$lock" 2>/dev/null || exit 0
+/usr/sbin/daemon -f /bin/sh -c "sleep 3; rmdir $lock; /usr/local/etc/rc.filter_synchronize >> /var/log/hasync-hook.log 2>&1"
+exit 0

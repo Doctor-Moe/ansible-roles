@@ -1,0 +1,38 @@
+---
+# OPNsense REST API. The role runs on the control node: the playbook points
+# these at whatever endpoint it can reach.
+opnsense_firewall_api_host: ""
+opnsense_firewall_api_port: 443
+opnsense_firewall_api_key: ""
+opnsense_firewall_api_secret: ""
+opnsense_firewall_validate_certs: true
+
+# Where the current aliases are written, as YAML, on the control node.
+# Empty: nothing is written.
+opnsense_firewall_snapshot_file: ""
+
+# Write mode. Off by default: the role only reads. When on, it creates and
+# corrects the aliases declared below, never deletes, and never touches an
+# alias that is not declared. With --check it lists what it would do.
+opnsense_firewall_manage: false
+
+# Delete the old-type rules a fresh install carries so the migration assistant goes away; the declared rules replace them.
+opnsense_firewall_remove_legacy_rules: false
+
+# Descriptions of rules deleted when present, after the declared rules are written: the factory rules of a fresh install that pass a whole
+# interface ahead of every declared rule (a factory rule sorts first, so a declared redirect or block placed after it is never reached).
+opnsense_firewall_rules_absent: []
+
+# Aliases in the provider-neutral shape: [{name, type, content, descr, update_freq, opnsense}].
+# Types are host, network, port, url, url_json and mac (OPNsense only). See the README, "Variables".
+opnsense_firewall_aliases: []
+
+# Aliases whose type may be changed in place (a rule that names the alias keeps
+# working); any other mismatch of type stops the run.
+opnsense_firewall_alias_retype: []
+
+# Filter rules in the shape shared with other firewalls. A rule is matched on 'descr', and list order is rule order.
+# Field defaults are in the README, Design notes.
+opnsense_firewall_rules: []
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,56 @@
+---
+- name: Check the REST API endpoint is given
+  ansible.builtin.include_role:
+    name: opnsense_api
+    apply:
+      tags:
+        - syslog
+  tags:
+    - syslog
+
+- name: Write remote destinations
+  when: opnsense_syslog_destinations | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - syslog
+  tags:
+    - syslog
+  vars:
+    opnsense_api_module: syslog/settings
+    opnsense_api_root: destination
+    opnsense_api_actions:
+      search: searchDestinations
+      get: getDestination
+      add: addDestination
+      set: setDestination
+    opnsense_api_match: [description]
+    opnsense_api_label: description
+    opnsense_api_apply: syslog/service/reconfigure
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for d in opnsense_syslog_destinations -%}
+      {%-   set _ = out.append({
+              'enabled': '1', 'description': d.description,
+              'hostname': d.hostname, 'port': d.port | d(514) | string,
+              'transport': d.transport | d('udp4'),
+              'facility': d.facility | d(''), 'level': d.level | d('info,notice,warn,err,crit,alert,emerg'),
+              'program': d.program | d(''), 'rfc5424': '0'}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# A node that received its destinations through configuration sync keeps its old daemon configuration until the service is reconfigured there.
+- name: Reconfigure log daemon
+  when: opnsense_syslog_reconfigure | bool
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: apply
+    apply:
+      tags: [opnsense_syslog]
+  vars:
+    opnsense_api_pending: [syslog/service/reconfigure]
+  tags: [opnsense_syslog]
+
+# vim: ft=yaml.ansible

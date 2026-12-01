@@ -1,0 +1,92 @@
+---
+- name: "Renew the token of the admin API"
+  ansible.builtin.import_tasks: token.yml
+  tags:
+    - token
+
+# Under --check a login flow still to be created is not there for the client
+# to refer to: the clients bound to such a flow wait for it.
+- name: "List authentication flows"
+  when: ansible_check_mode
+  delegate_to: localhost
+  run_once: true
+  check_mode: false
+  no_log: true
+  ansible.builtin.uri:
+    url: >-
+      {{ keycloak_config_url }}/admin/realms/{{ keycloak_config_realm
+      }}/authentication/flows
+    headers:
+      Authorization: "Bearer {{ _keycloak_config_token.json.access_token }}"
+    ca_path: "{{ keycloak_config_ca_file | d(omit, true) }}"
+  register: _keycloak_config_flow_list
+
+- name: "Remember login flows that do not exist yet"
+  ansible.builtin.set_fact:
+    _keycloak_config_absent_flows: >-
+      {{ keycloak_config_clients | selectattr('require_role', 'defined')
+      | map(attribute='require_role')
+      | map('regex_replace', '^', 'browser-require-')
+      | difference(_keycloak_config_flow_list.json | d([])
+      | map(attribute='alias') | list) | list }}
+
+- name: "Declare clients"
+  when: >-
+    item.require_role is not defined
+    or not ansible_check_mode
+    or ('browser-require-' ~ item.require_role)
+    not in _keycloak_config_absent_flows
+  delegate_to: localhost
+  run_once: true
+  no_log: true
+  middleware_automation.keycloak.keycloak_client:
+    realm: "{{ keycloak_config_realm }}"
+    client_id: "{{ item.client_id }}"
+    name: "{{ item.name | d(item.client_id) }}"
+    protocol: openid-connect
+    enabled: true
+    public_client: "{{ item.public | d(false) }}"
+    client_authenticator_type: client-secret
+    secret: "{{ item.secret | d(omit) }}"
+    web_origins: "{{ item.web_origins | d(omit) }}"
+    attributes: "{{ item.attributes | d(omit) }}"
+    standard_flow_enabled: true
+    implicit_flow_enabled: false
+    direct_access_grants_enabled: false
+    service_accounts_enabled: false
+    redirect_uris: "{{ item.redirect_uris }}"
+    protocol_mappers: "{{ item.mappers | d(omit) }}"
+    # The module refuses an empty dict: omitted for a client without a flow.
+    authentication_flow_binding_overrides: >-
+      {{ {'browser_name': 'browser-require-' ~ item.require_role}
+      if item.require_role is defined else omit }}
+  loop: "{{ keycloak_config_clients }}"
+  loop_control:
+    label: "{{ item.client_id }}"
+
+- name: "Delete clients that are no longer used"
+  delegate_to: localhost
+  run_once: true
+  no_log: true
+  middleware_automation.keycloak.keycloak_client:
+    realm: "{{ keycloak_config_realm }}"
+    client_id: "{{ item }}"
+    state: absent
+  loop: "{{ keycloak_config_clients_absent }}"
+
+# Only reached under --check.
+- name: "Preview clients that wait for their login flow"
+  when:
+    - ansible_check_mode
+    - item.require_role is defined
+    - ('browser-require-' ~ item.require_role) in _keycloak_config_absent_flows
+  ansible.builtin.debug:
+    msg: >-
+      Client '{{ item.client_id }}' will be declared once its login flow
+      'browser-require-{{ item.require_role }}' exists.
+  changed_when: true
+  loop: "{{ keycloak_config_clients }}"
+  loop_control:
+    label: "{{ item.client_id }}"
+
+# vim: ft=yaml.ansible

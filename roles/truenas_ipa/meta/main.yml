@@ -1,0 +1,20 @@
+---
+galaxy_info:
+  author: maintainers
+  description: >-
+    Joins a TrueNAS SCALE server to a FreeIPA domain through its API, without
+    SMB: the directory service is of type IPA and only identities are used.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: GenericLinux
+      versions:
+        - all
+  galaxy_tags:
+    - truenas
+    - freeipa
+    - directory
+
+dependencies: []
+
+# vim: ft=yaml.ansible

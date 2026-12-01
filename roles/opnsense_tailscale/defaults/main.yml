@@ -1,0 +1,18 @@
+---
+# The connection variables are those of the role opnsense_api:
+# opnsense_api_host, _port, _key, _secret, _validate_certs and
+# opnsense_api_manage (write what is declared; off: read and report).
+
+# Settings of the plugin, with the field names of its web interface:
+# {enabled: true, listenPort: 41641, acceptDNS: true,
+#  acceptSubnetRoutes: true, advertiseExitNode: false}. Empty: untouched.
+opnsense_tailscale_settings: {}
+
+# Routes the node advertises to the tailnet, IPv4 and IPv6 prefixes:
+# [{subnet: 192.0.2.0/24, descr: LAN}]
+opnsense_tailscale_routes: []
+
+# Node authentication of the plugin: {loginServer: '', preAuthKey: '<key from a secret store>'}. Empty: untouched; the key is never logged.
+opnsense_tailscale_auth: {}
+
+# vim: ft=yaml.ansible

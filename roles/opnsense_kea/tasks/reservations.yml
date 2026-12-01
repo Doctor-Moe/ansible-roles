@@ -1,0 +1,59 @@
+---
+# The subnets exist at this point (write.yml): reservations refer to their
+# uuid, which is read again after the subnets were written.
+- name: "Read subnets"
+  ansible.builtin.include_tasks:
+    file: read.yml
+    apply:
+      tags:
+        - read
+  tags:
+    - read
+
+- name: "Build declared reservations"
+  ansible.builtin.set_fact:
+    _opnsense_kea_res: >-
+      {%- set uuids = {} -%}
+      {%- for s in opnsense_kea_found_subnets -%}
+      {%-   set _ = uuids.update({s.subnet: s.uuid}) -%}
+      {%- endfor -%}
+      {%- set out = [] -%}
+      {%- for r in opnsense_kea_reservations -%}
+      {%-   set _ = out.append({
+              'subnet': uuids.get(r.subnet, 'missing'),
+              'ip_address': r.ip,
+              'hw_address': r.mac | lower,
+              'hostname': r.hostname | d(''),
+              'description': r.descr | d('')}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: "Write reservations"
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - kea
+  tags:
+    - kea
+  vars:
+    opnsense_api_host: "{{ opnsense_kea_api_host }}"
+    opnsense_api_port: "{{ opnsense_kea_api_port }}"
+    opnsense_api_key: "{{ opnsense_kea_api_key }}"
+    opnsense_api_secret: "{{ opnsense_kea_api_secret }}"
+    opnsense_api_validate_certs: "{{ opnsense_kea_validate_certs }}"
+    opnsense_api_manage: "{{ opnsense_kea_manage }}"
+    opnsense_api_module: kea/dhcpv4
+    opnsense_api_root: reservation
+    opnsense_api_actions:
+      search: searchReservation
+      get: getReservation
+      add: addReservation
+      set: setReservation
+    opnsense_api_match: [subnet, hw_address]
+    opnsense_api_label: hostname
+    opnsense_api_apply: kea/service/reconfigure
+    opnsense_api_wanted: "{{ _opnsense_kea_res }}"
+
+# vim: ft=yaml.ansible

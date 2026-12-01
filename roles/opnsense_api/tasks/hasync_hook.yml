@@ -1,0 +1,6 @@
+---
+# The node has no Python: the hook travels encoded in a raw command.
+- name: Install the synchronisation hook
+  ansible.builtin.raw: "echo '{{ lookup('ansible.builtin.file', 'files/20-hasync') | b64encode }}' | b64decode -r > /usr/local/etc/rc.syshook.d/config/20-hasync && chmod 755 /usr/local/etc/rc.syshook.d/config/20-hasync && ls -l /usr/local/etc/rc.syshook.d/config/20-hasync"
+  when: not ansible_check_mode
+  changed_when: true

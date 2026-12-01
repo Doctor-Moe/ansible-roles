@@ -1,0 +1,97 @@
+---
+- name: Check the REST API endpoint is given
+  ansible.builtin.include_role:
+    name: opnsense_api
+    apply:
+      tags:
+        - routing
+  tags:
+    - routing
+
+- name: Read interfaces
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: interfaces
+    apply:
+      tags:
+        - routing
+  tags:
+    - routing
+
+- name: Build declared gateways
+  ansible.builtin.set_fact:
+    _or_gateways: >-
+      {%- set out = [] -%}
+      {%- for g in opnsense_routing_gateways -%}
+      {%-   set mon = g.monitor | d('') -%}
+      {%-   set body = {
+              'name': g.name,
+              'descr': g.descr | d(''),
+              'interface': opnsense_api_interfaces[g.interface] | d(g.interface),
+              'ipprotocol': g.ipprotocol,
+              'gateway': g.address | d(''),
+              'defaultgw': g.default | d(false),
+              'monitor_disable': mon is boolean and not mon,
+              'monitor': mon if mon is string else '',
+              'nosync': g.nosync | d(false),
+              'weight': g.weight | d(1),
+              'priority': g.priority | d(255)} -%}
+      {%-   set _ = out.append(body) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Write gateways
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - routing
+  tags:
+    - routing
+  vars:
+    opnsense_api_module: routing/settings
+    opnsense_api_root: gateway_item
+    opnsense_api_actions:
+      search: searchGateway
+      get: getGateway
+      add: addGateway
+      set: setGateway
+    opnsense_api_match: [name]
+    opnsense_api_label: name
+    opnsense_api_apply: "{{ opnsense_routing_gateway_apply }}"
+    opnsense_api_wanted: "{{ _or_gateways }}"
+
+# A route lists only the gateways that are applied.
+- name: Apply gateways
+  when: opnsense_routing_routes | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: apply
+    apply:
+      tags:
+        - gateways
+  tags:
+    - gateways
+
+- name: Declare static routes
+  when: opnsense_routing_routes | length > 0
+  ansible.builtin.include_tasks:
+    file: routes.yml
+    apply:
+      tags:
+        - routes
+  tags:
+    - routes
+
+- name: Declare router advertisements
+  when: opnsense_routing_advertisements | length > 0
+  ansible.builtin.include_tasks:
+    file: advertisements.yml
+    apply:
+      tags:
+        - advertisements
+  tags:
+    - advertisements
+
+# vim: ft=yaml.ansible

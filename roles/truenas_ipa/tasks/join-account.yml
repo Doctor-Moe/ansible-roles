@@ -1,0 +1,98 @@
+---
+# Creates the join account and its role, runs the configuration (main.yml), then deletes the account whatever happened; the password is made here, once per run.
+- name: "Make a password for the join account"
+  delegate_to: localhost
+  no_log: true
+  ansible.builtin.set_fact:
+    truenas_ipa_join_password: >-
+      {{ lookup('ansible.builtin.password', '/dev/null length=32 chars=ascii_letters,digits') }}
+
+- name: "Create the account, configure, and delete the account"
+  block:
+    - name: "Create the role and the user"
+      when: truenas_ipa_manage | d(false) | bool
+      delegate_to: "{{ groups['ipaserver'] | first }}"
+      become: true
+      vars:
+        ansible_python_interpreter: auto_silent
+      environment:
+        LC_ALL: C
+      block:
+        - name: "Create the role"
+          no_log: true
+          freeipa.ansible_freeipa.iparole:
+            ipaadmin_password: "{{ ipa_admin_password }}"
+            ipaapi_context: client
+            name: "{{ truenas_ipa_join_role }}"
+            description: Hosts and services of appliances that join the domain
+            privilege:
+              - Host Administrators
+              - Host Enrollment
+              - Service Administrators
+              - DNS Administrators
+
+        - name: "Create the user"
+          no_log: true
+          freeipa.ansible_freeipa.ipauser:
+            ipaadmin_password: "{{ ipa_admin_password }}"
+            ipaapi_context: client
+            name: "{{ truenas_ipa_join_user }}"
+            first: TrueNAS
+            last: Join
+            password: "{{ truenas_ipa_join_password }}"
+            update_password: on_create
+            passwordexpiration: "2099-12-31 23:59:59"
+
+        - name: "Give it the role"
+          no_log: true
+          freeipa.ansible_freeipa.iparole:
+            ipaadmin_password: "{{ ipa_admin_password }}"
+            ipaapi_context: client
+            name: "{{ truenas_ipa_join_role }}"
+            user: ["{{ truenas_ipa_join_user }}"]
+            action: member
+
+    - name: "Configure, or report"
+      ansible.builtin.include_tasks:
+        file: main.yml
+        apply:
+          tags:
+            - main
+      tags:
+        - main
+
+    # Leaving the domain does not delete the host entry nor its DNS records.
+    - name: "Remove the host entry left by the join"
+      when:
+        - truenas_ipa_manage | d(false) | bool
+        - truenas_ipa_service | d('IPA') == 'LDAP'
+      delegate_to: "{{ groups['ipaserver'] | first }}"
+      become: true
+      vars:
+        ansible_python_interpreter: auto_silent
+      environment:
+        LC_ALL: C
+      no_log: true
+      freeipa.ansible_freeipa.ipahost:
+        ipaadmin_password: "{{ ipa_admin_password }}"
+        ipaapi_context: client
+        name: "{{ truenas_ipa_hostname }}.{{ truenas_ipa_domain }}"
+        update_dns: true
+        state: absent
+
+  always:
+    - name: "Delete the join account"
+      delegate_to: "{{ groups['ipaserver'] | first }}"
+      become: true
+      vars:
+        ansible_python_interpreter: auto_silent
+      environment:
+        LC_ALL: C
+      no_log: true
+      freeipa.ansible_freeipa.ipauser:
+        ipaadmin_password: "{{ ipa_admin_password }}"
+        ipaapi_context: client
+        name: "{{ truenas_ipa_join_user }}"
+        state: absent
+
+# vim: ft=yaml.ansible

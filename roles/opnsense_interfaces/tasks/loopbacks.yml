@@ -1,0 +1,24 @@
+---
+# The router names the device (lo1, lo2...) in creation order: declare them in the order of the list.
+- name: Write loopback devices
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - interfaces
+  tags:
+    - interfaces
+  vars:
+    opnsense_api_module: interfaces/loopback_settings
+    opnsense_api_root: loopback
+    opnsense_api_match: [description]
+    opnsense_api_apply: interfaces/loopback_settings/reconfigure
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for l in opnsense_interfaces_loopbacks -%}
+      {%-   set _ = out.append({'description': l.descr}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# vim: ft=yaml.ansible

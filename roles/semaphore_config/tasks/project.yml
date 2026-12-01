@@ -1,0 +1,125 @@
+---
+# One project ('semaphore_config_project'): the project itself, then its
+# keys, repositories, inventories, variable groups and task templates, in
+# the order their references need, then what the declaration no longer names.
+
+- name: "Read projects"
+  check_mode: false
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_url }}/api/projects"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_projects_live
+
+- name: "Find the project"
+  ansible.builtin.set_fact:
+    semaphore_config_pid: >-
+      {{ semaphore_config_projects_live.json
+      | selectattr('name', 'equalto', semaphore_config_project.name)
+      | map(attribute='id') | first | default(0) }}
+
+- name: "Show what will change in the project list"
+  ansible.builtin.debug:
+    msg: >-
+      {{ ['project ' ~ semaphore_config_project.name ~ ': create (no project
+      of that name exists; existing projects: '
+      ~ (semaphore_config_projects_live.json | map(attribute='name')
+      | join(', ') or 'none') ~ ')']
+      if semaphore_config_pid | int == 0 else ['nothing to change'] }}
+
+- name: "Create the project"
+  when: semaphore_config_pid | int == 0
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_url }}/api/projects"
+    method: POST
+    headers: "{{ semaphore_config_headers }}"
+    body_format: json
+    body:
+      name: "{{ semaphore_config_project.name }}"
+      alert: false
+      max_parallel_tasks: 0
+      type: ""
+    status_code: 201
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_created
+
+- name: "Keep the project's identifier"
+  when: semaphore_config_pid | int == 0 and not ansible_check_mode
+  ansible.builtin.set_fact:
+    semaphore_config_pid: "{{ semaphore_config_created.json.id }}"
+
+- name: "Keys"
+  ansible.builtin.include_tasks:
+    file: keys.yml
+    apply:
+      tags:
+        - keys
+  tags:
+    - keys
+
+- name: "Repositories"
+  ansible.builtin.include_tasks:
+    file: repositories.yml
+    apply:
+      tags:
+        - repositories
+  tags:
+    - repositories
+
+- name: "Inventories"
+  ansible.builtin.include_tasks:
+    file: inventories.yml
+    apply:
+      tags:
+        - inventories
+  tags:
+    - inventories
+
+- name: "Variable groups"
+  ansible.builtin.include_tasks:
+    file: environments.yml
+    apply:
+      tags:
+        - environments
+  tags:
+    - environments
+
+- name: "Task templates"
+  ansible.builtin.include_tasks:
+    file: templates.yml
+    apply:
+      tags:
+        - templates
+  tags:
+    - templates
+
+- name: "Schedules of task templates"
+  when: semaphore_config_project.templates | default([]) | selectattr('schedules', 'defined') | list | length > 0
+  ansible.builtin.include_tasks:
+    file: schedules.yml
+    apply:
+      tags:
+        - schedules
+  tags:
+    - schedules
+
+- name: "Workflows"
+  when: semaphore_config_project.workflows | default([]) | length > 0
+  ansible.builtin.include_tasks:
+    file: workflows.yml
+    apply:
+      tags:
+        - workflows
+  tags:
+    - workflows
+
+- name: "What the declaration no longer names"
+  ansible.builtin.include_tasks:
+    file: prune.yml
+    apply:
+      tags:
+        - prune
+  tags:
+    - prune
+
+# vim: ft=yaml.ansible

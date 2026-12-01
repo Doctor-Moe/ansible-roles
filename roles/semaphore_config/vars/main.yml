@@ -1,0 +1,6 @@
+---
+# The API of the project being worked on, once its identifier is known.
+semaphore_config_api: >-
+  {{ semaphore_config_url }}/api/project/{{ semaphore_config_pid }}
+
+# vim: ft=yaml.ansible

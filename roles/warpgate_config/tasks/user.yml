@@ -1,0 +1,114 @@
+---
+# One user: _warpgate_config_user.
+- name: Read roles and public keys of the user
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/users/{{ _warpgate_config_users[_warpgate_config_user.username].id }}{{ '/' ~ item if item else '' }}"
+    headers: "{{ _warpgate_config_headers }}"
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [200]
+  loop: [roles, credentials/public-keys, credentials/otp, credentials/passwords, '']
+  register: _warpgate_config_have
+  check_mode: false
+  no_log: true
+
+# A revoked role assignment is still listed by name but grants nothing, so only the active ones count.
+- name: Work out what is missing
+  ansible.builtin.set_fact:
+    _warpgate_config_user_roles: >-
+      {{ _warpgate_config_user.roles | d([])
+      | difference(_warpgate_config_have.results[0].json | rejectattr('is_active', 'eq', false) | map(attribute='name') | list) }}
+    _warpgate_config_user_keys: >-
+      {%- set have = [] -%}
+      {%- for k in _warpgate_config_have.results[1].json -%}
+      {%-   set _ = have.append(k.openssh_public_key.split(' ')[:2] | join(' ')) -%}
+      {%- endfor -%}
+      {%- set out = [] -%}
+      {%- for k in _warpgate_config_user.public_keys | d([]) if (k.key.split(' ')[:2] | join(' ')) not in have -%}
+      {%-   set _ = out.append(k) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Work out the credential policy to apply
+  when: _warpgate_config_user.credential_policy is defined
+  ansible.builtin.set_fact:
+    _warpgate_config_policy_missing: >-
+      {%- set kinds = _warpgate_config_user.credential_policy.values() | flatten | unique | list -%}
+      {%- set have = {
+        'PublicKey': (_warpgate_config_have.results[1].json | length > 0) or (_warpgate_config_user_keys | length > 0),
+        'Totp': _warpgate_config_have.results[2].json | length > 0,
+        'Password': _warpgate_config_have.results[3].json | length > 0} -%}
+      {{ kinds | select('in', have.keys()) | reject('in', have | dict2items | selectattr('value') | map(attribute='key') | list) | list }}
+    _warpgate_config_policy_new: >-
+      {{ (_warpgate_config_have.results[4].json.credential_policy | d({}))
+      | combine(_warpgate_config_user.credential_policy) }}
+
+- name: Add missing roles
+  when: not ansible_check_mode
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/users/{{ _warpgate_config_users[_warpgate_config_user.username].id }}/roles/{{ _warpgate_config_roles[item].id }}"
+    method: POST
+    headers: "{{ _warpgate_config_headers }}"
+    body_format: json
+    body: {}
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [201, 409]
+  changed_when: true
+  loop: "{{ _warpgate_config_user_roles }}"
+
+- name: Add the missing public keys
+  when: not ansible_check_mode
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/users/{{ _warpgate_config_users[_warpgate_config_user.username].id }}/credentials/public-keys"
+    method: POST
+    headers: "{{ _warpgate_config_headers }}"
+    body_format: json
+    body: {label: "{{ item.label }}", openssh_public_key: "{{ item.key }}"}
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [201]
+  changed_when: true
+  loop: "{{ _warpgate_config_user_keys }}"
+  loop_control:
+    label: "{{ item.label }}"
+
+# A policy asking for a credential the user does not hold locks the user out: it is applied only when every
+# password, key and one-time-password credential it names exists.
+- name: Apply the credential policy
+  register: _warpgate_config_policy_applied
+  when:
+    - not ansible_check_mode
+    - _warpgate_config_user.credential_policy is defined
+    - _warpgate_config_policy_missing | length == 0
+    - _warpgate_config_policy_new != (_warpgate_config_have.results[4].json.credential_policy | d({}))
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/users/{{ _warpgate_config_users[_warpgate_config_user.username].id }}"
+    method: PUT
+    headers: "{{ _warpgate_config_headers }}"
+    body_format: json
+    body: >-
+      {{ {'username': _warpgate_config_have.results[4].json.username,
+          'description': _warpgate_config_have.results[4].json.description | d(''),
+          'credential_policy': _warpgate_config_policy_new,
+          'allowed_ip_ranges': _warpgate_config_have.results[4].json.allowed_ip_ranges | d(none)} }}
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [200]
+  changed_when: true
+
+- name: Warn about a policy that was not applied
+  when:
+    - _warpgate_config_user.credential_policy is defined
+    - _warpgate_config_policy_missing | length > 0
+  ansible.builtin.debug:
+    msg: >-
+      Credential policy of {{ _warpgate_config_user.username }} not applied: no {{ _warpgate_config_policy_missing | join(', ') }}
+      credential yet.
+
+- name: Note access changes
+  ansible.builtin.set_fact:
+    _warpgate_config_changes: >-
+      {{ _warpgate_config_changes
+      + (_warpgate_config_user_roles | map('regex_replace', '^', 'role for ' ~ _warpgate_config_user.username ~ ': ') | list)
+      + (['credential policy for ' ~ _warpgate_config_user.username]
+      if _warpgate_config_user.credential_policy is defined and _warpgate_config_policy_applied is changed else [])
+      + (_warpgate_config_user_keys | map(attribute='label') | map('regex_replace', '^', 'key for ' ~ _warpgate_config_user.username ~ ': ') | list) }}
+
+# vim: ft=yaml.ansible

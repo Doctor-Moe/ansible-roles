@@ -1,0 +1,35 @@
+---
+# The connection variables are those of the role opnsense_api:
+# opnsense_api_host, _port, _key, _secret, _validate_certs and
+# opnsense_api_manage (write what is declared; off: read and report).
+
+# VLAN devices: [{parent: igb1, tag: 6, descr: DEV, pcp: 0, device: vlan01}]. 'pcp' and
+# 'device' are optional; without 'device' the firewall chooses the name. The two nodes
+# of a pair need the same names: pfsync matches states by device name.
+opnsense_interfaces_vlans: []
+
+# Loopback devices: [{descr: PD_HOLDER}]. The router names them lo1, lo2... in creation order;
+# an assignment then refers to the device by that name, for example to hold a delegated prefix.
+opnsense_interfaces_loopbacks: []
+
+# Assigned interfaces: [{descr, device, enabled, ipv4, ipv6, mtu, lock, track6}]; other fields are sent as is.
+# ipv4 and ipv6 take a CIDR, dhcp, dhcp6, slaac or track6, or are empty. See the README, "Variables".
+opnsense_interfaces_assignments: []
+
+# Virtual addresses: [{interface, mode, network, vhid, advbase, advskew, password, descr}]; mode is carp, ipalias or proxyarp.
+# vhid is the CARP group; on an ipalias it is the group the address follows, and it is active on the master only.
+opnsense_interfaces_vips: []
+
+# MASTER or BACKUP: every CARP address must be held in that state once the addresses are reloaded; empty skips the check.
+opnsense_interfaces_carp_state: ''
+
+# State synchronisation (pfsync) of a CARP pair: {interface, pfsyncpeerip, pfsyncversion, disablepreempt}.
+#   interface  the descr of an assignment, or an identifier as it is
+# Empty: the settings are left as they are.
+opnsense_interfaces_hasync: {}
+# Account {name, password} the primary synchronises with, created on the backup.
+opnsense_interfaces_hasync_account: {}
+# Description to identifier (opt2...), the same for both nodes of a pair: a run refuses an interface that would get another one.
+opnsense_interfaces_identifiers: {}
+
+# vim: ft=yaml.ansible

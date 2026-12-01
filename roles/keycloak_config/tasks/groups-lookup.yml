@@ -1,0 +1,27 @@
+---
+- name: "Look up groups in Keycloak"
+  delegate_to: localhost
+  run_once: true
+  check_mode: false
+  no_log: true
+  ansible.builtin.uri:
+    url: >-
+      {{ keycloak_config_url }}/admin/realms/{{ keycloak_config_realm
+      }}/groups?exact=true&search={{ item | urlencode }}
+    headers:
+      Authorization: "Bearer {{ _keycloak_config_token.json.access_token }}"
+    ca_path: "{{ keycloak_config_ca_file | d(omit, true) }}"
+  register: _keycloak_config_group_lookup
+  loop: "{{ _keycloak_config_wanted_groups }}"
+
+- name: "Keep groups that exist"
+  ansible.builtin.set_fact:
+    _keycloak_config_known_groups: >-
+      {{ _keycloak_config_group_lookup.results | selectattr('json')
+      | map(attribute='item') | list }}
+    _keycloak_config_missing_groups: >-
+      {{ _keycloak_config_wanted_groups
+      | difference(_keycloak_config_group_lookup.results
+      | selectattr('json') | map(attribute='item') | list) }}
+
+# vim: ft=yaml.ansible

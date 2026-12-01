@@ -1,0 +1,92 @@
+---
+# Sets the static addresses of the server's interfaces; an interface keeps exactly its declared addresses.
+# The change is committed with a rollback timer and checked on the new IPv4 addresses. See the README, "Variables".
+- name: "Set addresses of interfaces"
+  module_defaults:
+    truenas_api:
+      host: "{{ truenas_storage_api_host }}"
+      api_key: "{{ truenas_storage_api_key }}"
+      validate_certs: "{{ truenas_storage_validate_certs }}"
+  block:
+    - name: "Read interfaces"
+      delegate_to: localhost
+      check_mode: false
+      no_log: true
+      truenas_api:
+        method: interface.query
+      register: _tn_interfaces
+
+    - name: "Work out interfaces that differ"
+      ansible.builtin.set_fact:
+        _tn_changes: >-
+          {%- set out = [] -%}
+          {%- for want in truenas_storage_network_interfaces -%}
+          {%-   set have = _tn_interfaces.result | selectattr('name', 'equalto', want.name) | first -%}
+          {%-   set target = (want.addresses + truenas_storage_network_keep[want.name] | d([])) | unique | list -%}
+          {%-   set now = [] -%}
+          {%-   for a in have.aliases if a.type in ['INET', 'INET6'] -%}
+          {%-     set _ = now.append(a.address ~ '/' ~ a.netmask) -%}
+          {%-   endfor -%}
+          {%-   if (now | sort) != (target | sort) -%}
+          {%-     set aliases = [] -%}
+          {%-     for t in target -%}
+          {%-       set _ = aliases.append({
+                      'type': 'INET6' if ':' in t else 'INET',
+                      'address': t.split('/')[0],
+                      'netmask': t.split('/')[1] | int}) -%}
+          {%-     endfor -%}
+          {%-     set _ = out.append({'id': have.id, 'name': want.name, 'aliases': aliases,
+                                      'now': now, 'target': target}) -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: "Show what changes"
+      ansible.builtin.debug:
+        msg: "{{ item.name }}: {{ item.now | join(' ') }} -> {{ item.target | join(' ') }}"
+      loop: "{{ _tn_changes }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: "Change addresses"
+      when: _tn_changes | length > 0
+      delegate_to: localhost
+      no_log: true
+      truenas_api:
+        method: interface.update
+        params: ["{{ item.id }}", {"aliases": "{{ item.aliases }}"}]
+        write: true
+      loop: "{{ _tn_changes }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: "Commit with a rollback timer"
+      when: _tn_changes | length > 0
+      delegate_to: localhost
+      no_log: true
+      truenas_api:
+        method: interface.commit
+        params: [{"rollback": true, "checkin_timeout": "{{ truenas_storage_network_timeout | int }}"}]
+        write: true
+
+    # The new addresses must answer before the timer runs out; the API stays on its own address.
+    - name: "Wait for new addresses"
+      when: _tn_changes | length > 0
+      delegate_to: localhost
+      ansible.builtin.command: "ping -c 1 -W 2 {{ item }}"
+      register: _tn_ping
+      until: _tn_ping.rc == 0
+      retries: 10
+      delay: 3
+      changed_when: false
+      loop: "{{ _tn_changes | map(attribute='target') | flatten | reject('search', ':') | map('regex_replace', '/.*$', '') | list }}"
+
+    - name: "Check changes in"
+      when: _tn_changes | length > 0
+      delegate_to: localhost
+      no_log: true
+      truenas_api:
+        method: interface.checkin
+        write: true
+
+# vim: ft=yaml.ansible

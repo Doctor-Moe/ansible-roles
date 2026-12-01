@@ -1,0 +1,51 @@
+---
+# A nested group is a member of the group that contains it.
+
+# Under --check the groups of the previous step are missing, and a name-only call reports which ones.
+- name: "Look for the groups the check did not create"
+  when: ansible_check_mode
+  freeipa.ansible_freeipa.ipagroup:
+    ipaadmin_principal: "{{ freeipa_config_admin_principal }}"
+    ipaadmin_password: "{{ freeipa_config_admin_password }}"
+    name: "{{ item.name }}"
+  register: _freeipa_config_group_probe
+  loop: "{{ freeipa_config_groups }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Remember groups that do not exist yet"
+  ansible.builtin.set_fact:
+    _freeipa_config_absent_groups: >-
+      {{ _freeipa_config_group_probe.results | d([])
+      | selectattr('changed') | map(attribute='item.name') | list }}
+
+- name: "Ensure members of groups"
+  when:
+    - (item.user | d([]) | length) + (item.group | d([]) | length) > 0
+    - item.name not in _freeipa_config_absent_groups
+  freeipa.ansible_freeipa.ipagroup:
+    ipaadmin_principal: "{{ freeipa_config_admin_principal }}"
+    ipaadmin_password: "{{ freeipa_config_admin_password }}"
+    name: "{{ item.name }}"
+    action: member
+    user: "{{ item.user | d(omit) }}"
+    group: "{{ item.group | d(omit) }}"
+  loop: "{{ freeipa_config_groups }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Only reached under --check: the members wait for their group.
+- name: "Preview members of the groups the check did not create"
+  when:
+    - (item.user | d([]) | length) + (item.group | d([]) | length) > 0
+    - item.name in _freeipa_config_absent_groups
+  ansible.builtin.debug:
+    msg: >-
+      '{{ item.name }}' does not exist yet: it will get the users
+      {{ item.user | d([]) }} and the groups {{ item.group | d([]) }}.
+  changed_when: true
+  loop: "{{ freeipa_config_groups }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# vim: ft=yaml.ansible

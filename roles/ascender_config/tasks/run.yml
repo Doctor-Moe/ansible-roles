@@ -1,0 +1,97 @@
+---
+- name: "Read the API version"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/ping/"
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    return_content: true
+  register: _ping
+  check_mode: false
+  changed_when: false
+
+- name: "Hold identifiers of declared objects"
+  ansible.builtin.set_fact:
+    ascender_config_ids: {}
+
+- name: "Bring execution environments in line"
+  ansible.builtin.include_tasks:
+    file: execution-environments.yml
+    apply:
+      tags:
+        - execution-environments
+  tags:
+    - execution-environments
+
+- name: "Read the execution environment"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/execution_environments/?{{ {'name': ascender_config_execution_environment} | urlencode }}"
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    return_content: true
+  register: _ee
+  check_mode: false
+  changed_when: false
+  no_log: true
+  when: ascender_config_execution_environment | length > 0
+
+- name: "Check the execution environment exists"
+  ansible.builtin.assert:
+    that: _ee.json.count | int == 1
+    fail_msg: "Execution environment {{ ascender_config_execution_environment }} is not defined"
+  # A preview has not created the declared environment yet.
+  when: ascender_config_execution_environment | length > 0 and not ansible_check_mode
+
+- name: "Hold the execution environment identifier"
+  ansible.builtin.set_fact:
+    ascender_config_ee_id: "{{ _ee.json.results[0].id | default(none) if ascender_config_execution_environment | length > 0 else none }}"
+
+- name: "Set variables of every job"
+  ansible.builtin.include_tasks:
+    file: settings.yml
+    apply:
+      tags:
+        - settings
+  tags:
+    - settings
+
+- name: "Bring system administrators in line"
+  ansible.builtin.include_tasks:
+    file: administrators.yml
+    apply:
+      tags:
+        - administrators
+  tags:
+    - administrators
+  loop: "{{ ascender_config_administrators }}"
+  loop_control:
+    loop_var: ascender_admin_account
+
+- name: "Bring a project in line"
+  ansible.builtin.include_tasks:
+    file: project.yml
+    apply:
+      tags:
+        - project
+  tags:
+    - project
+  loop: "{{ ascender_config_projects }}"
+  loop_control:
+    loop_var: ascender_project
+    label: "{{ ascender_project.name }}"
+
+- name: "Delete retired templates"
+  ansible.builtin.include_tasks:
+    file: retire-template.yml
+    apply:
+      tags:
+        - retire-template
+  tags:
+    - retire-template
+  loop: "{{ ascender_config_templates_absent }}"
+  loop_control:
+    loop_var: ascender_retired_name
+
+# vim: ft=yaml.ansible

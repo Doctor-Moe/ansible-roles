@@ -1,0 +1,52 @@
+---
+# A password policy attaches to a group; for a user in several groups the policy with the lowest 'priority' number wins.
+# Under --check a policy waits for a group the check did not create (the fact comes from members.yml).
+- name: "Ensure password policies"
+  when:
+    - (item.state | d('present')) == 'present'
+    - item.name not in _freeipa_config_absent_groups
+  freeipa.ansible_freeipa.ipapwpolicy:
+    ipaadmin_principal: "{{ freeipa_config_admin_principal }}"
+    ipaadmin_password: "{{ freeipa_config_admin_password }}"
+    name: "{{ item.name }}"
+    priority: "{{ item.priority | d(omit) }}"
+    maxlife: "{{ item.maxlife | d(omit) }}"
+    minlife: "{{ item.minlife | d(omit) }}"
+    history: "{{ item.history | d(omit) }}"
+    minclasses: "{{ item.minclasses | d(omit) }}"
+    minlength: "{{ item.minlength | d(omit) }}"
+    maxfail: "{{ item.maxfail | d(omit) }}"
+    failinterval: "{{ item.failinterval | d(omit) }}"
+    lockouttime: "{{ item.lockouttime | d(omit) }}"
+    gracelimit: "{{ item.gracelimit | d(omit) }}"
+    dictcheck: "{{ item.dictcheck | d(omit) }}"
+    usercheck: "{{ item.usercheck | d(omit) }}"
+  loop: "{{ freeipa_config_pwpolicies }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# The module refuses any option next to 'state: absent'.
+- name: "Remove password policies"
+  when: (item.state | d('present')) == 'absent'
+  freeipa.ansible_freeipa.ipapwpolicy:
+    ipaadmin_principal: "{{ freeipa_config_admin_principal }}"
+    ipaadmin_password: "{{ freeipa_config_admin_password }}"
+    name: "{{ item.name }}"
+    state: absent
+  loop: "{{ freeipa_config_pwpolicies }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Only reached under --check: the policy waits for its group.
+- name: "Preview policies of the groups the check did not create"
+  when:
+    - (item.state | d('present')) == 'present'
+    - item.name in _freeipa_config_absent_groups
+  ansible.builtin.debug:
+    msg: "'{{ item.name }}' does not exist yet: it will get its password policy."
+  changed_when: true
+  loop: "{{ freeipa_config_pwpolicies }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# vim: ft=yaml.ansible

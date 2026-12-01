@@ -1,0 +1,71 @@
+---
+# An LDAP configuration has no computer account: clearing it is enough.
+- name: "Clear the LDAP service"
+  when:
+    - truenas_ipa_manage | bool
+    - _truenas_ipa_config.result.service_type == 'LDAP'
+    - not ansible_check_mode
+  delegate_to: localhost
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_ipa_api_host }}"
+    api_key: "{{ truenas_ipa_api_key }}"
+    validate_certs: "{{ truenas_ipa_validate_certs }}"
+    timeout: "{{ truenas_ipa_wait }}"
+    method: directoryservices.update
+    write: true
+    params:
+      - service_type: null
+        enable: false
+  register: _truenas_ipa_clear
+
+- name: "Join the domain"
+  when:
+    - truenas_ipa_manage | bool
+    - _truenas_ipa_config.result.service_type in [none, 'LDAP']
+    - not ansible_check_mode
+  delegate_to: localhost
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_ipa_api_host }}"
+    api_key: "{{ truenas_ipa_api_key }}"
+    validate_certs: "{{ truenas_ipa_validate_certs }}"
+    timeout: "{{ truenas_ipa_wait }}"
+    method: directoryservices.update
+    write: true
+    params:
+      - service_type: IPA
+        enable: true
+        enable_dns_updates: "{{ truenas_ipa_dns_updates }}"
+        credential:
+          credential_type: KERBEROS_USER
+          username: "{{ truenas_ipa_join_user }}"
+          password: "{{ truenas_ipa_join_password }}"
+        configuration:
+          service_type: IPA
+          target_server: "{{ truenas_ipa_target_server }}"
+          hostname: "{{ truenas_ipa_hostname }}"
+          domain: "{{ truenas_ipa_domain }}"
+          basedn: "{{ truenas_ipa_basedn }}"
+          validate_certificates: "{{ truenas_ipa_validate_certificates }}"
+          smb_domain: null
+  register: _truenas_ipa_join
+
+# The realm is left out: the middleware knows only realms it has created and
+# detects this one during the join.
+- name: "Wait for the join job"
+  when:
+    - truenas_ipa_manage | bool
+    - _truenas_ipa_join is changed
+    - not ansible_check_mode
+  vars:
+    _truenas_ipa_job_id: "{{ _truenas_ipa_join.result }}"
+  ansible.builtin.include_tasks:
+    file: job.yml
+    apply:
+      tags:
+        - job
+  tags:
+    - job
+
+# vim: ft=yaml.ansible

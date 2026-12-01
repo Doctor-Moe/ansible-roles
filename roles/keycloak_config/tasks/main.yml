@@ -1,0 +1,122 @@
+---
+# tasks file for keycloak_config
+# Every API call runs once, on the controller.
+
+- name: "Assert the Keycloak URL and administrator are set"
+  tags: always
+  ansible.builtin.assert:
+    that:
+      - keycloak_config_url | length > 0
+      - keycloak_config_admin_username | length > 0
+      - keycloak_config_admin_password | length > 0
+    fail_msg: >-
+      'keycloak_config_url', 'keycloak_config_admin_username' and
+      'keycloak_config_admin_password' must be set (see README,
+      "Role Variables").
+  no_log: true
+
+- name: "Assert the LDAP federation has its mandatory settings"
+  when: keycloak_config_ldap_url | length > 0
+  tags: always
+  ansible.builtin.assert:
+    that:
+      - keycloak_config_ldap_bind_dn | length > 0
+      - keycloak_config_ldap_bind_password | length > 0
+      - keycloak_config_ldap_users_dn | length > 0
+      - keycloak_config_ldap_groups_dn | length > 0
+    fail_msg: >-
+      'keycloak_config_ldap_bind_dn', '_bind_password', '_users_dn' and
+      '_groups_dn' must be set when 'keycloak_config_ldap_url' is.
+  no_log: true
+
+- name: "Assert roles granted to groups have an LDAP federation"
+  when: >-
+    (keycloak_config_roles | map(attribute='groups', default=[]) | flatten
+    + keycloak_config_clients | map(attribute='roles', default=[]) | flatten
+    | map(attribute='groups', default=[]) | flatten) | length > 0
+  tags: always
+  ansible.builtin.assert:
+    that:
+      - keycloak_config_ldap_url | length > 0
+    fail_msg: >-
+      Roles granted to directory groups need the LDAP federation:
+      set 'keycloak_config_ldap_url'.
+
+- name: "Assert every role a client requires is declared"
+  tags: always
+  ansible.builtin.assert:
+    that:
+      - >-
+        keycloak_config_clients | selectattr('require_role', 'defined')
+        | map(attribute='require_role') | unique | list
+        | difference(keycloak_config_roles | map(attribute='name'))
+        | length == 0
+    fail_msg: >-
+      A client's 'require_role' must be one of the roles of
+      'keycloak_config_roles'.
+
+# The middleware_automation.keycloak modules read SSL_CERT_FILE; 'ansible.builtin.uri' takes the CA file as a parameter.
+# API tasks are delegated to the controller and run once.
+- name: "Bring Keycloak in line with the declared content"
+  tags: keycloak-config
+  vars:
+    _keycloak_config_connection:
+      auth_keycloak_url: "{{ keycloak_config_url }}"
+      auth_realm: "{{ keycloak_config_auth_realm }}"
+      auth_username: "{{ keycloak_config_admin_username }}"
+      auth_password: "{{ keycloak_config_admin_password }}"
+      validate_certs: true
+  module_defaults:
+    group/middleware_automation.keycloak.keycloak: "{{ _keycloak_config_connection }}"
+  environment: >-
+    {{ {'SSL_CERT_FILE': keycloak_config_ca_file}
+    if keycloak_config_ca_file | length > 0 else {} }}
+  block:
+    - name: "Open the admin API session"
+      tags: always
+      ansible.builtin.import_tasks: probe.yml
+
+    - name: "Declare the realm"
+      tags: realm
+      ansible.builtin.import_tasks: realm.yml
+
+    - name: "Declare realm roles"
+      tags: roles
+      ansible.builtin.import_tasks: roles.yml
+
+    # Only under --check, while the realm does not exist yet.
+    - name: "Preview what waits for the realm"
+      when: _keycloak_config_realm_pending | bool
+      ansible.builtin.debug:
+        msg: >-
+          Realm '{{ keycloak_config_realm }}' does not exist yet: the LDAP
+          federation, the role bindings, the login flows and the clients
+          will be declared once it is created.
+      changed_when: true
+
+    - name: "Declare the LDAP federation"
+      when: not _keycloak_config_realm_pending | bool
+      tags: ldap
+      ansible.builtin.import_tasks: ldap.yml
+
+    - name: "Map directory groups to roles"
+      when: not _keycloak_config_realm_pending | bool
+      tags: [ldap, roles]
+      ansible.builtin.import_tasks: groups.yml
+
+    - name: "Declare the restricted login flows"
+      when: not _keycloak_config_realm_pending | bool
+      tags: flows
+      ansible.builtin.import_tasks: flows.yml
+
+    - name: "Declare clients"
+      when: not _keycloak_config_realm_pending | bool
+      tags: [clients, flows]
+      ansible.builtin.import_tasks: clients.yml
+
+    - name: "Declare client roles and bind them to directory groups"
+      when: not _keycloak_config_realm_pending | bool
+      tags: [clients, roles]
+      ansible.builtin.import_tasks: client-roles.yml
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,182 @@
+---
+- name: Check the REST API endpoint is given
+  ansible.builtin.include_role:
+    name: opnsense_api
+    apply:
+      tags:
+        - haproxy
+  tags:
+    - haproxy
+
+- name: Import authority of health checks
+  when: opnsense_haproxy_ca | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - ca
+  tags:
+    - ca
+  vars:
+    opnsense_api_module: trust/ca
+    opnsense_api_root: ca
+    opnsense_api_actions: {search: search, get: get, add: add, set: set}
+    opnsense_api_match: [descr]
+    opnsense_api_label: descr
+    opnsense_api_create_only: [action, crt_payload, prv_payload]
+    opnsense_api_wanted:
+      - {descr: "{{ opnsense_haproxy_ca.descr }}", action: existing, crt_payload: "{{ opnsense_haproxy_ca.crt }}", prv_payload: ""}
+
+- name: Look up the authority
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: uuids
+    apply:
+      tags:
+        - haproxy
+  tags:
+    - haproxy
+  vars:
+    opnsense_api_module: trust/ca
+    opnsense_api_root: ca
+    opnsense_api_actions: {search: search, get: get, add: add, set: set}
+    opnsense_api_uuid_key: descr
+    opnsense_api_uuid_field: refid
+
+- name: Keep the authority identifier
+  ansible.builtin.set_fact:
+    _oh_ca_refid: "{{ opnsense_api_uuids[opnsense_haproxy_ca.descr] | d('') if opnsense_haproxy_ca | length > 0 else '' }}"
+
+- name: Build declared objects
+  ansible.builtin.include_tasks:
+    file: build.yml
+    apply:
+      tags:
+        - build
+  tags:
+    - build
+
+- name: Write health checks
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - haproxy
+  tags:
+    - haproxy
+  vars:
+    opnsense_api_module: haproxy/settings
+    opnsense_api_root: healthcheck
+    opnsense_api_actions:
+      search: searchHealthchecks
+      get: getHealthcheck
+      add: addHealthcheck
+      set: setHealthcheck
+    opnsense_api_match: [name]
+    opnsense_api_label: name
+    opnsense_api_wanted: "{{ _oh_checks }}"
+
+- name: Read health checks
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: uuids
+    apply:
+      tags:
+        - haproxy
+  tags:
+    - haproxy
+  vars:
+    opnsense_api_module: haproxy/settings
+    opnsense_api_root: healthcheck
+    opnsense_api_actions:
+      search: searchHealthchecks
+      get: getHealthcheck
+      add: addHealthcheck
+      set: setHealthcheck
+
+- name: Keep the health check uuids
+  ansible.builtin.set_fact:
+    _oh_check_uuid: "{{ opnsense_api_uuids }}"
+
+- name: Write servers
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - haproxy
+  tags:
+    - haproxy
+  vars:
+    opnsense_api_module: haproxy/settings
+    opnsense_api_root: server
+    opnsense_api_actions:
+      search: searchServers
+      get: getServer
+      add: addServer
+      set: setServer
+    opnsense_api_match: [name]
+    opnsense_api_label: name
+    opnsense_api_wanted: "{{ _oh_servers }}"
+
+- name: Read servers
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: uuids
+    apply:
+      tags:
+        - haproxy
+  tags:
+    - haproxy
+  vars:
+    opnsense_api_module: haproxy/settings
+    opnsense_api_root: server
+    opnsense_api_actions:
+      search: searchServers
+      get: getServer
+      add: addServer
+      set: setServer
+
+- name: Keep server uuids
+  ansible.builtin.set_fact:
+    _oh_server_uuid: "{{ opnsense_api_uuids }}"
+
+- name: Build backends
+  ansible.builtin.include_tasks:
+    file: backends.yml
+    apply:
+      tags:
+        - backends
+  tags:
+    - backends
+
+- name: Build frontends
+  ansible.builtin.include_tasks:
+    file: frontends.yml
+    apply:
+      tags:
+        - frontends
+  tags:
+    - frontends
+
+- name: Set the service state
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: setting
+    apply:
+      tags:
+        - haproxy
+  tags:
+    - haproxy
+  vars:
+    opnsense_api_module: haproxy/settings
+    opnsense_api_root: haproxy
+    opnsense_api_actions: {get: get, set: set}
+    opnsense_api_apply: haproxy/service/reconfigure
+    opnsense_api_wanted:
+      general:
+        enabled: "{{ '1' if opnsense_haproxy_enabled | bool else '0' }}"
+
+# vim: ft=yaml.ansible

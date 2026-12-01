@@ -1,0 +1,23 @@
+---
+# A token for the API calls made with 'ansible.builtin.uri'; the master realm gives it a short life, so every
+# file of tasks that makes such calls renews it first.
+- name: "Authenticate to the admin API"
+  delegate_to: localhost
+  run_once: true
+  check_mode: false
+  no_log: true
+  ansible.builtin.uri:
+    url: >-
+      {{ keycloak_config_url }}/realms/{{ keycloak_config_auth_realm
+      }}/protocol/openid-connect/token
+    method: POST
+    body_format: form-urlencoded
+    body:
+      grant_type: password
+      client_id: admin-cli
+      username: "{{ keycloak_config_admin_username }}"
+      password: "{{ keycloak_config_admin_password }}"
+    ca_path: "{{ keycloak_config_ca_file | d(omit, true) }}"
+  register: _keycloak_config_token
+
+# vim: ft=yaml.ansible

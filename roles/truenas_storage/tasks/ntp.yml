@@ -1,0 +1,48 @@
+---
+# Makes the NTP servers equal to truenas_storage_ntp_servers (names or addresses, in order); an empty list leaves them alone.
+# A server not in the list is deleted and a missing one is created with the polling fields of truenas_storage_ntp_poll.
+- name: "Set NTP servers"
+  when: truenas_storage_ntp_servers | length > 0
+  module_defaults:
+    truenas_api:
+      host: "{{ truenas_storage_api_host }}"
+      api_key: "{{ truenas_storage_api_key }}"
+      validate_certs: "{{ truenas_storage_validate_certs }}"
+  block:
+    - name: "Read NTP servers"
+      delegate_to: localhost
+      check_mode: false
+      no_log: true
+      truenas_api:
+        method: system.ntpserver.query
+      register: _tn_ntp
+
+    - name: "Work out NTP changes"
+      ansible.builtin.set_fact:
+        _tn_ntp_now: "{{ _tn_ntp.result | map(attribute='address') | list }}"
+        _tn_ntp_drop: "{{ _tn_ntp.result | rejectattr('address', 'in', truenas_storage_ntp_servers) | list }}"
+        _tn_ntp_add: "{{ truenas_storage_ntp_servers | difference(_tn_ntp.result | map(attribute='address') | list) }}"
+
+    - name: "Show what changes"
+      ansible.builtin.debug:
+        msg: "now {{ _tn_ntp_now }}, drop {{ _tn_ntp_drop | map(attribute='address') | list }}, add {{ _tn_ntp_add }}"
+
+    - name: "Create missing NTP servers"
+      loop: "{{ _tn_ntp_add }}"
+      delegate_to: localhost
+      no_log: true
+      truenas_api:
+        method: system.ntpserver.create
+        params: ["{{ {'address': item} | combine(truenas_storage_ntp_poll) }}"]
+        write: true
+
+    - name: "Delete extra NTP servers"
+      loop: "{{ _tn_ntp_drop }}"
+      loop_control:
+        label: "{{ item.address }}"
+      delegate_to: localhost
+      no_log: true
+      truenas_api:
+        method: system.ntpserver.delete
+        params: ["{{ item.id }}"]
+        write: true

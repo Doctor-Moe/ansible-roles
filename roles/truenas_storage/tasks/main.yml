@@ -1,0 +1,58 @@
+---
+- name: "Assert settings"
+  ansible.builtin.assert:
+    that:
+      - truenas_storage_roles | length > 0
+      - truenas_storage_portal_listen | length > 0
+    fail_msg: "A role list and at least one portal address are needed."
+    quiet: true
+
+- name: "Start the iSCSI service with the server"
+  tags: truenas-storage-service
+  module_defaults: &truenas_api
+    truenas_api:
+      host: "{{ truenas_storage_api_host }}"
+      api_key: "{{ truenas_storage_api_key }}"
+      validate_certs: "{{ truenas_storage_validate_certs }}"
+  ansible.builtin.import_tasks: service.yml
+
+- name: "Create the least-privilege account"
+  tags: truenas-storage-account
+  module_defaults: *truenas_api
+  ansible.builtin.import_tasks: account.yml
+
+- name: "Declare portal, initiators and the target"
+  tags: truenas-storage-iscsi
+  module_defaults: *truenas_api
+  ansible.builtin.import_tasks: iscsi.yml
+
+- name: "Make and extend pools"
+  tags: truenas-storage-pools
+  module_defaults: *truenas_api
+  when: truenas_storage_pools | length > 0
+  ansible.builtin.import_tasks: pools.yml
+
+- name: "Make datasets with a reservation"
+  tags: truenas-storage-datasets
+  module_defaults: *truenas_api
+  when: truenas_storage_datasets | length > 0
+  ansible.builtin.import_tasks: datasets.yml
+
+# A check run skips the writes, so what is missing is reported from what was read.
+- name: "Report what is to be done"
+  when: ansible_check_mode
+  ansible.builtin.debug:
+    msg:
+      iscsi_service_at_boot: "{{ 'to enable' if not _truenas_storage_service.result[0].enable else 'enabled' }}"
+      group: "{{ 'to create' if _truenas_storage_group | length == 0 else 'present' }}"
+      account: "{{ 'to create' if _truenas_storage_user | length == 0 else 'present' }}"
+      privilege: "{{ 'to create' if _truenas_storage_privilege | length == 0 else 'present' }}"
+      api_keys_to_create: >-
+        {{ truenas_storage_api_key_names
+        | reject('in', _truenas_storage_existing_keys | map('regex_replace', '^' ~ truenas_storage_account_name ~ '-', '') | list) | list }}
+      portal: >-
+        {{ 'to create' if _truenas_storage_portal | length == 0
+        else 'present' if (_truenas_storage_portal.listen | map(attribute='ip') | sort) == (truenas_storage_portal_listen | sort)
+        else 'addresses to change' }}
+      initiators: "{{ 'to create' if _truenas_storage_initiator | length == 0 else 'present' }}"
+      target: "{{ 'to create' if _truenas_storage_target | length == 0 else 'present' }}"

@@ -1,0 +1,55 @@
+---
+# OPNsense REST API. The role runs on the control node: the playbook points
+# these at whatever endpoint it can reach.
+opnsense_kea_api_host: ""
+opnsense_kea_api_port: 443
+opnsense_kea_api_key: ""
+opnsense_kea_api_secret: ""
+opnsense_kea_validate_certs: true
+
+# Where the current DHCPv4 configuration is written, as YAML, on the control
+# node. Empty: nothing is written.
+opnsense_kea_snapshot_file: ""
+
+# Write mode, off by default: the role only reads. When on, it creates and corrects the declared subnets and enables the service.
+# It never deletes or touches an undeclared subnet. With --check it lists what it would do.
+opnsense_kea_manage: false
+
+# Whether the DHCPv4 service is on: true or false to set it, null to leave
+# it as it is.
+opnsense_kea_enabled: null
+# OPNsense interfaces ('lan', 'opt1'...) the service must listen on. They
+# are added to the ones already selected, never removed.
+opnsense_kea_interfaces: []
+
+# Subnets: [{subnet, pools: [{first, last}], routers: [], dns: [], domain_name, domain_search: [], ntp: []}].
+# 'subnet' is a CIDR. Options are given explicitly: OPNsense's collection of them from the interface is off for a declared subnet.
+opnsense_kea_subnets: []
+
+# Boot server and boot file of a subnet go in its entry: next_server,
+# boot_file, and lifetime (seconds). One boot file only: clients that need
+# another one by architecture are not handled.
+
+# Reservations: [{subnet, ip, mac, hostname, descr}]. 'subnet' is the CIDR
+# of a subnet that exists. A reservation is identified by its subnet and
+# its MAC address. Not deleted when it leaves the list.
+opnsense_kea_reservations: []
+
+# DHCPv6 subnets: [{subnet, pools: [{first, last}], dns: [], domain_search: [], interface, lifetime, descr}].
+# 'first' and 'last' are full addresses; 'interface' is the interface identifier (lan, opt1). Kea sends no router advertisements.
+opnsense_kea_subnets6: []
+
+# DHCPv6 reservations: [{subnet, ip, duid, mac, hostname, descr}], the
+# subnet being given as above.
+opnsense_kea_reservations6: []
+
+# DHCPv6 service: true or false switches it, none leaves it as found; interfaces (lan, opt1...) are added to
+# the ones it listens on, never removed.
+opnsense_kea_enabled6: null
+opnsense_kea_interfaces6: []
+
+# vim: ft=yaml.ansible
+
+# Hot-standby high availability of the DHCP servers: {enabled, this_server_name, max_unacked_clients, families: [4, 6],
+# agent: {host, port}, peers: {'4': [{name, role, url}], '6': [...]}}. 'role' is primary or standby; 'this_server_name' is left to the default (the host's own name, which a peer name must equal) unless given; each family's peer URLs use a port other than the agent's. Empty: left as it is.
+opnsense_kea_ha: {}

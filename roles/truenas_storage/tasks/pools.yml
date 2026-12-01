@@ -1,0 +1,35 @@
+---
+# Disks are named by serial number, never by device name, which changes with the order the guest sees them in.
+- name: "Read pools and disks"
+  delegate_to: localhost
+  check_mode: false
+  truenas_api:
+    method: "{{ item.method }}"
+    params: "{{ item.params }}"
+  loop:
+    - {method: pool.query, params: []}
+    - {method: disk.query, params: [[], {select: [name, serial, size, pool]}]}
+  loop_control:
+    label: "{{ item.method }}"
+  register: _truenas_storage_pool_read
+
+- name: "Note pools and disks"
+  ansible.builtin.set_fact:
+    _truenas_storage_pools_live: "{{ _truenas_storage_pool_read.results[0].result }}"
+    _truenas_storage_disks: "{{ _truenas_storage_pool_read.results[1].result }}"
+    _truenas_storage_serial_of: >-
+      {{ dict(_truenas_storage_pool_read.results[1].result | map(attribute='name')
+      | zip(_truenas_storage_pool_read.results[1].result | map(attribute='serial'))) }}
+
+- name: "Make or extend each pool"
+  ansible.builtin.include_tasks:
+    file: pool.yml
+    apply:
+      tags:
+        - pool
+  tags:
+    - pool
+  loop: "{{ truenas_storage_pools }}"
+  loop_control:
+    loop_var: _truenas_storage_pool
+    label: "{{ _truenas_storage_pool.name }}"

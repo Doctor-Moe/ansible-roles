@@ -1,0 +1,146 @@
+---
+# The rules are written by the shared API tasks; the connection and the
+# write switch are those of this role.
+- name: Read interfaces
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: interfaces
+    apply:
+      tags:
+        - firewall
+  tags:
+    - firewall
+  vars:
+    opnsense_api_host: "{{ opnsense_firewall_api_host }}"
+    opnsense_api_port: "{{ opnsense_firewall_api_port }}"
+    opnsense_api_key: "{{ opnsense_firewall_api_key }}"
+    opnsense_api_secret: "{{ opnsense_firewall_api_secret }}"
+    opnsense_api_validate_certs: "{{ opnsense_firewall_validate_certs }}"
+
+- name: Build declared rules
+  ansible.builtin.set_fact:
+    _of_rules: >-
+      {%- set names = {'tcp': 'TCP', 'udp': 'UDP', 'tcp/udp': 'TCP/UDP',
+          'igmp': 'IGMP', 'carp': 'CARP', 'pfsync': 'PFSYNC',
+          'icmp': 'ICMP', 'ipv6-icmp': 'IPV6-ICMP', 'any': 'any'} -%}
+      {%- set out = [] -%}
+      {%- for r in opnsense_firewall_rules -%}
+      {%-   set wanted = [r.interface] if r.interface is string
+                else r.interface -%}
+      {%-   set ifs = [] -%}
+      {%-   for i in wanted -%}
+      {%-     set _ = ifs.append(opnsense_api_interfaces[i] | d(i)) -%}
+      {%-   endfor -%}
+      {%-   set proto = r.protocol | d('any') -%}
+      {%-   set pname = 'IPV6-ICMP'
+                if proto == 'icmp' and r.ipprotocol | d('') == 'inet6'
+                else names.get(proto, proto) -%}
+      {%-   set _ = out.append({
+              'enabled': not r.disabled | d(false),
+              'sequence': loop.index,
+              'action': r.type | d('pass'),
+              'quick': r.quick | d(true),
+              'interface': ifs,
+              'direction': r.direction | d('in'),
+              'ipprotocol': r.ipprotocol | d('inet46'),
+              'protocol': pname,
+              'source_net': r.source | d('any'),
+              'source_port': r.source_port | d(''),
+              'destination_net': r.destination | d('any'),
+              'destination_port': r.destination_port | d(''),
+              'gateway': r.gateway | d(''),
+              'log': r.log | d(false),
+              'description': r.descr}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# Read before writing: a declared rule that repeats a held rule under another
+# description would be created twice. Automatic rules return no fields, so they
+# are not compared.
+- name: Read rules already on the firewall
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - firewall
+  tags:
+    - firewall
+  vars:
+    opnsense_api_host: "{{ opnsense_firewall_api_host }}"
+    opnsense_api_port: "{{ opnsense_firewall_api_port }}"
+    opnsense_api_key: "{{ opnsense_firewall_api_key }}"
+    opnsense_api_secret: "{{ opnsense_firewall_api_secret }}"
+    opnsense_api_validate_certs: "{{ opnsense_firewall_validate_certs }}"
+    opnsense_api_manage: false
+    opnsense_api_module: firewall/filter
+    opnsense_api_root: rule
+    opnsense_api_actions:
+      search: searchRule
+      get: getRule
+      add: addRule
+      set: setRule
+    opnsense_api_match: [description]
+    opnsense_api_label: description
+    opnsense_api_apply: ''
+    opnsense_api_wanted: []
+
+- name: Find rules that duplicate declared ones
+  ansible.builtin.set_fact:
+    _of_rule_twin: >-
+      {%- macro norm(v) -%}{{ '' if (v | d('') | string | lower) in ['', 'any'] else v | string }}{%- endmacro -%}
+      {%- set out = [] -%}
+      {%- set held = opnsense_api_found | map(attribute='flat') | list -%}
+      {%- set descrs = held | map(attribute='description', default='') | list -%}
+      {%- for w in _of_rules if w.description not in descrs -%}
+      {%-   for c in held
+              if (c.enabled | d('1') | string) == '1'
+              and (c.action | d('') | string) == w.action
+              and (c.direction | d('') | string) == w.direction
+              and (c.ipprotocol | d('') | string) == w.ipprotocol
+              and norm(c.protocol | d('') | upper) == norm(w.protocol | upper)
+              and norm(c.source_net | d('')) == norm(w.source_net)
+              and (c.source_port | d('') | string) == w.source_port
+              and norm(c.destination_net | d('')) == norm(w.destination_net)
+              and (c.destination_port | d('') | string) == w.destination_port
+              and (c.interface | d('') | string).split(',') | reject('equalto', '') | sort == w.interface | sort -%}
+      {%-     set _ = out.append(w.description ~ ' duplicates the existing rule ' ~ c.description | d('')) -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ out | join('; ') }}
+
+- name: Stop on a duplicate rule
+  ansible.builtin.assert:
+    that: _of_rule_twin | length == 0
+    fail_msg: "{{ _of_rule_twin }}. Give the declared rule the description of the existing one."
+    quiet: true
+
+- name: Write rules
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - firewall
+  tags:
+    - firewall
+  vars:
+    opnsense_api_host: "{{ opnsense_firewall_api_host }}"
+    opnsense_api_port: "{{ opnsense_firewall_api_port }}"
+    opnsense_api_key: "{{ opnsense_firewall_api_key }}"
+    opnsense_api_secret: "{{ opnsense_firewall_api_secret }}"
+    opnsense_api_validate_certs: "{{ opnsense_firewall_validate_certs }}"
+    opnsense_api_manage: "{{ opnsense_firewall_manage }}"
+    opnsense_api_module: firewall/filter
+    opnsense_api_root: rule
+    opnsense_api_actions:
+      search: searchRule
+      get: getRule
+      add: addRule
+      set: setRule
+    opnsense_api_match: [description]
+    opnsense_api_label: description
+    opnsense_api_apply: firewall/filter/apply
+    opnsense_api_wanted: "{{ _of_rules }}"
+
+# vim: ft=yaml.ansible

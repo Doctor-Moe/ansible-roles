@@ -1,0 +1,147 @@
+---
+# Targets of both kinds are matched by name. A missing one is created, one that differs from what is declared is replaced,
+# then its roles are made to match: a role is added only when absent, so a second run sends nothing.
+- name: Work out SSH targets
+  ansible.builtin.set_fact:
+    _warpgate_config_want: >-
+      {%- set out = [] -%}
+      {%- for t in warpgate_config_targets -%}
+      {%-   set auth = {'kind': 'Password', 'password': t.password} if t.auth | d('PublicKey') == 'Password' and t.password is defined
+                         else {'kind': t.auth | d('PublicKey')} -%}
+      {%-   set _ = out.append({
+              'name': t.name,
+              'description': t.description | d(''),
+              'options': {'kind': 'Ssh', 'host': t.host, 'port': t.port | d(22), 'username': t.username,
+                          'allow_insecure_algos': false, 'auth': auth},
+              'ticket_requests_disabled': false,
+              'ticket_require_approval': false,
+              'require_approval': t.require_approval | d(false)}) -%}
+      {%- endfor -%}
+      {%- for t in warpgate_config_http_targets -%}
+      {%-   set _ = out.append({
+              'name': t.name,
+              'description': t.description | d(''),
+              'options': {'kind': 'Http', 'url': t.url,
+                          'tls': {'mode': t.tls_mode | d('Preferred'), 'verify': t.verify_certificate | d(true)},
+                          'headers': t.headers | d({}), 'external_host': t.external_host | d(none)},
+              'ticket_requests_disabled': false,
+              'ticket_require_approval': false,
+              'require_approval': false}) -%}
+      {%- endfor -%}
+      {{ out }}
+    # The targets of both kinds, for the role steps below: each entry holds a name and its complete set of roles.
+    _warpgate_config_declared: "{{ warpgate_config_targets + warpgate_config_http_targets }}"
+  no_log: true
+
+- name: Sort them
+  ansible.builtin.set_fact:
+    _warpgate_config_target_new: "{{ _warpgate_config_want | rejectattr('name', 'in', _warpgate_config_targets.keys() | list) | list }}"
+    _warpgate_config_target_drift: >-
+      {%- set out = [] -%}
+      {%- for w in _warpgate_config_want if w.name in _warpgate_config_targets -%}
+      {%-   set cur = _warpgate_config_targets[w.name] -%}
+      {%-   if cur.options.kind != w.options.kind or cur.description != w.description or cur.require_approval != w.require_approval
+              or (w.options.kind == 'Ssh' and (cur.options.host != w.options.host or cur.options.port != w.options.port
+                  or cur.options.username != w.options.username or cur.options.auth.kind != w.options.auth.kind))
+              or (w.options.kind == 'Http' and (cur.options.url != w.options.url or cur.options.tls != w.options.tls
+                  or (cur.options.headers | d({})) != w.options.headers or cur.options.external_host != w.options.external_host)) -%}
+      {%-     set _ = out.append(w | combine({'id': cur.id})) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ out }}
+  no_log: true
+
+- name: Create missing targets
+  when: not ansible_check_mode
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/targets"
+    method: POST
+    headers: "{{ _warpgate_config_headers }}"
+    body_format: json
+    body: "{{ item }}"
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [201]
+  changed_when: true
+  loop: "{{ _warpgate_config_target_new }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+
+- name: Correct targets that differ
+  when: not ansible_check_mode
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/targets/{{ item.id }}"
+    method: PUT
+    headers: "{{ _warpgate_config_headers }}"
+    body_format: json
+    body: "{{ item | dict2items | rejectattr('key', 'equalto', 'id') | items2dict }}"
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [200]
+  changed_when: true
+  loop: "{{ _warpgate_config_target_drift }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+
+- name: Read the targets again
+  ansible.builtin.include_tasks:
+    file: read.yml
+    apply:
+      tags:
+        - read
+  tags:
+    - read
+
+- name: Read roles of targets
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/targets/{{ _warpgate_config_targets[item.name].id }}/roles"
+    headers: "{{ _warpgate_config_headers }}"
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [200]
+  loop: "{{ _warpgate_config_declared | selectattr('name', 'in', _warpgate_config_targets.keys() | list) | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _warpgate_config_target_have
+  check_mode: false
+  no_log: true
+
+- name: Work out role changes of targets
+  ansible.builtin.set_fact:
+    _warpgate_config_target_roles: >-
+      {%- set out = [] -%}
+      {%- for res in _warpgate_config_target_have.results -%}
+      {%-   set t = res.item -%}
+      {%-   set have = res.json | map(attribute='name') | list -%}
+      {%-   for r in t.roles | d([]) if r not in have -%}
+      {%-     set _ = out.append({'target': t.name, 'target_id': _warpgate_config_targets[t.name].id, 'role': r, 'present': true, 'text': 'allow ' ~ r ~ ' on target ' ~ t.name}) -%}
+      {%-   endfor -%}
+      {%-   for r in have if r not in t.roles | d([]) -%}
+      {%-     set _ = out.append({'target': t.name, 'target_id': _warpgate_config_targets[t.name].id, 'role': r, 'present': false, 'text': 'withdraw ' ~ r ~ ' from target ' ~ t.name}) -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Allow and withdraw roles of targets
+  when: not ansible_check_mode
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/targets/{{ item.target_id }}/roles/{{ _warpgate_config_roles[item.role].id }}"
+    method: "{{ 'POST' if item.present else 'DELETE' }}"
+    headers: "{{ _warpgate_config_headers }}"
+    body_format: json
+    body: {}
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [201, 204, 409]
+  changed_when: true
+  loop: "{{ _warpgate_config_target_roles }}"
+  loop_control:
+    label: "{{ item.target }} {{ item.role }}"
+
+- name: Note target changes
+  ansible.builtin.set_fact:
+    _warpgate_config_changes: >-
+      {{ _warpgate_config_changes
+      + (_warpgate_config_target_new | map(attribute='name') | map('regex_replace', '^', 'create target ') | list)
+      + (_warpgate_config_target_drift | map(attribute='name') | map('regex_replace', '^', 'correct target ') | list)
+      + (_warpgate_config_target_roles | map(attribute='text') | list) }}
+
+# vim: ft=yaml.ansible

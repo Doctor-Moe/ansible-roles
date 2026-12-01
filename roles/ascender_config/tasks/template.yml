@@ -1,0 +1,165 @@
+---
+- name: "Read the template {{ ascender_template.name }}"
+  ansible.builtin.uri:
+    url: >-
+      {{ ascender_config_url }}/api/v2/job_templates/?{{
+      {'name': ascender_template.name, 'organization': ascender_config_ids['organizations/' ~ ascender_project.name]} | urlencode }}
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    return_content: true
+  register: _jt_found
+  check_mode: false
+  changed_when: false
+  no_log: true
+
+- name: "Delete the template {{ ascender_template.name }}"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/job_templates/{{ _jt_found.json.results[0].id }}/"
+    method: DELETE
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    status_code: 204
+  changed_when: true
+  when:
+    - ascender_template.state | default('present') == 'absent'
+    - _jt_found.json.count | int == 1
+
+- name: "Bring the template {{ ascender_template.name }} in line"
+  when: ascender_template.state | default('present') != 'absent'
+  block:
+    - name: "Resolve the template {{ ascender_template.name }}"
+      ansible.builtin.set_fact:
+        _args: "{{ ascender_template.arguments | default([]) | ascender_parse_arguments }}"
+        _inventory_decl: "{{ ascender_project.inventories | selectattr('name', 'eq', ascender_template.inventory) | first }}"
+        _env_decls: "{{ ascender_project.environments | default([]) | selectattr('name', 'in', ascender_template.environments | default([])) | list }}"
+
+    - name: "Create the template {{ ascender_template.name }}"
+      ansible.builtin.include_tasks:
+        file: upsert.yml
+        apply:
+          tags:
+            - upsert
+      tags:
+        - upsert
+      vars:
+        _ep: job_templates
+        _name: "{{ ascender_project.name }}/{{ ascender_template.name }}"
+        _lookup: {name: "{{ ascender_template.name }}", organization: "{{ ascender_config_ids['organizations/' ~ ascender_project.name] }}"}
+        _body:
+          description: "{{ ascender_template.description | default('') | trim }}"
+          job_type: "{{ 'check' if _args.check else 'run' }}"
+          inventory: "{{ ascender_config_ids['inventories/' ~ ascender_project.name ~ '/' ~ ascender_template.inventory] }}"
+          project: "{{ ascender_config_ids['projects/' ~ ascender_project.name ~ '/' ~ ascender_template.repository] }}"
+          playbook: "{{ ascender_template.playbook }}"
+          limit: "{{ ascender_template.limit | default([]) | join(',') }}"
+          ask_limit_on_launch: "{{ ascender_template.allow_override_limit | default(false) | bool }}"
+          extra_vars: "{{ (_env_decls | map(attribute='vars', default={}) | list | combine(recursive=true) | combine(_args.extra_vars)) | to_json(sort_keys=True) }}"
+          job_tags: "{{ _args.job_tags }}"
+          skip_tags: "{{ ((ascender_template.skip_tags | default([])) + ([_args.skip_tags] if _args.skip_tags else [])) | join(',') }}"
+          diff_mode: "{{ _args.diff }}"
+          survey_enabled: "{{ ascender_template.survey | default([]) | length > 0 }}"
+          execution_environment: "{{ ascender_config_ee_id }}"
+    - name: "Hold the identifier of the template {{ ascender_template.name }}"
+      ansible.builtin.set_fact:
+        _jt_id: "{{ _ascender_id }}"
+
+    - name: "Read credentials of template {{ ascender_template.name }}"
+      ansible.builtin.uri:
+        url: "{{ ascender_config_url }}/api/v2/job_templates/{{ _jt_id }}/credentials/"
+        url_username: "{{ ascender_config_admin }}"
+        url_password: "{{ ascender_config_admin_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ ascender_config_validate_certs }}"
+        ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+        return_content: true
+      register: _jt_creds
+      check_mode: false
+      changed_when: false
+      no_log: true
+      when: _jt_id | int > 0
+
+    - name: "Attach credentials to the template {{ ascender_template.name }}"
+      ansible.builtin.uri:
+        url: "{{ ascender_config_url }}/api/v2/job_templates/{{ _jt_id }}/credentials/"
+        method: POST
+        url_username: "{{ ascender_config_admin }}"
+        url_password: "{{ ascender_config_admin_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ ascender_config_validate_certs }}"
+        ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+        body_format: json
+        body: "{{ {'id': item | int} }}"
+        status_code: 204
+      changed_when: true
+      loop: >-
+        {{ ([ascender_config_ids['credentials/' ~ ascender_project.name ~ '/' ~ _inventory_decl.key]]
+              if _inventory_decl.key | default('') | length > 0 else [])
+           + (_env_decls | map(attribute='name')
+              | map('regex_replace', '^', 'credentials/' ~ ascender_project.name ~ '/env/')
+              | map('extract', ascender_config_ids) | list) }}
+      when:
+        - _jt_id | int > 0
+        - item | int not in (_jt_creds.json.results | map(attribute='id') | list)
+      no_log: true
+
+    - name: "Read the survey of the template {{ ascender_template.name }}"
+      ansible.builtin.uri:
+        url: "{{ ascender_config_url }}/api/v2/job_templates/{{ _jt_id }}/survey_spec/"
+        url_username: "{{ ascender_config_admin }}"
+        url_password: "{{ ascender_config_admin_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ ascender_config_validate_certs }}"
+        ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+        return_content: true
+      register: _jt_survey
+      check_mode: false
+      changed_when: false
+      when: _jt_id | int > 0
+
+    - name: "Write the survey of the template {{ ascender_template.name }}"
+      ansible.builtin.uri:
+        url: "{{ ascender_config_url }}/api/v2/job_templates/{{ _jt_id }}/survey_spec/"
+        method: POST
+        url_username: "{{ ascender_config_admin }}"
+        url_password: "{{ ascender_config_admin_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ ascender_config_validate_certs }}"
+        ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+        body_format: json
+        body: "{{ ascender_template.survey | default([]) | ascender_survey_spec(ascender_template.name, ascender_template.description | default('') | trim) }}"
+        status_code: 200
+      changed_when: true
+      when:
+        - _jt_id | int > 0
+        - _jt_survey.json.spec | default([]) | ascender_survey_key
+          != (ascender_template.survey | default([]) | ascender_survey_spec).spec | ascender_survey_key
+
+    - name: "Create schedules of template {{ ascender_template.name }}"
+      ansible.builtin.include_tasks:
+        file: upsert.yml
+        apply:
+          tags:
+            - upsert
+      tags:
+        - upsert
+      vars:
+        _ep: schedules
+        _name: "{{ ascender_project.name }}/{{ ascender_template.name }}/{{ item.name | default(_i + 1) }}"
+        _lookup: {name: "{{ item.name | default(ascender_template.name ~ ' ' ~ (_i + 1)) }}", unified_job_template: "{{ _jt_id }}"}
+        _body:
+          rrule: "{{ item.cron | ascender_cron_to_rrule(ascender_config_timezone) }}"
+          enabled: "{{ item.active | default(true) | bool and ascender_config_schedules_enabled | bool }}"
+          description: "{{ item.message | default('') }}"
+      loop: "{{ ascender_template.schedules | default([]) | selectattr('cron', 'defined') | list }}"
+      loop_control:
+        index_var: _i
+        label: "{{ ascender_template.name }} {{ _i + 1 }}"
+      when: _jt_id | int > 0
+
+# vim: ft=yaml.ansible

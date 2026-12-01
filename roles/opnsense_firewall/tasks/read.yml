@@ -1,0 +1,41 @@
+---
+# Read-only: the aliases as OPNsense holds them. No write happens here.
+- name: "Read aliases"
+  check_mode: false
+  opnsense_uri:
+    url: "{{ _opnsense_firewall_api }}/firewall/alias/search_item?current=1&rowCount=-1"
+    method: GET
+    headers:
+      Authorization: "Basic {{ (opnsense_firewall_api_key ~ ':' ~ opnsense_firewall_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_firewall_validate_certs }}"
+    timeout: 15
+    status_code: 200
+    return_content: true
+  register: _opnsense_firewall_aliases_raw
+
+# 'content' comes back as one comma-separated string.
+- name: "Keep what was read"
+  ansible.builtin.set_fact:
+    opnsense_firewall_aliases_found: >-
+      {%- set out = [] -%}
+      {%- for r in _opnsense_firewall_aliases_raw.json.rows | default([], true) -%}
+      {%- set _ = out.append({
+            'uuid': r.uuid, 'name': r.name, 'type': r.type,
+            'descr': r.description | default('', true),
+            'content': r.content | default('', true) | replace('\n', ',') | split(',') | map('trim') | reject('equalto', '') | list
+          }) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: "Show aliases"
+  ansible.builtin.debug:
+    msg: "{{ opnsense_firewall_aliases_found | map(attribute='name') | sort }}"
+
+- name: "Write current aliases for reference"
+  when: opnsense_firewall_snapshot_file | length > 0
+  ansible.builtin.copy:
+    dest: "{{ opnsense_firewall_snapshot_file }}"
+    mode: "0600"
+    content: "{{ {'aliases': opnsense_firewall_aliases_found} | to_nice_yaml }}"
+
+# vim: ft=yaml.ansible

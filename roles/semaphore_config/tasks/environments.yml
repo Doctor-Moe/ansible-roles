@@ -1,0 +1,142 @@
+---
+# Variable groups of the project: created when missing, and their extra and environment variables brought in line.
+# A secret is created when missing and replaced only when 'semaphore_config_rotate' is set; undeclared secrets are left alone.
+
+- name: "Read variable groups"
+  check_mode: false
+  when: semaphore_config_pid | int > 0
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/environment"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_envs_raw
+
+- name: "Index variable groups"
+  ansible.builtin.set_fact:
+    semaphore_config_envs_live: >-
+      {{ semaphore_config_envs_raw.json | default([]) | semaphore_by_name }}
+    semaphore_config_env_secrets: {}
+    semaphore_config_plan: []
+
+# The list leaves the secrets out; one group at a time shows their names.
+- name: "Read secrets of groups that exist"
+  check_mode: false
+  when: item.name in semaphore_config_envs_live
+  ansible.builtin.uri:
+    url: >-
+      {{ semaphore_config_api }}/environment/{{
+      semaphore_config_envs_live[item.name].id }}
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_env_one
+  loop: "{{ semaphore_config_project.environments | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Index secrets"
+  when: item.json is defined
+  ansible.builtin.set_fact:
+    semaphore_config_env_secrets: >-
+      {{ semaphore_config_env_secrets | combine({item.item.name:
+      item.json.secrets | default([]) | semaphore_by_name}) }}
+  loop: "{{ semaphore_config_env_one.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: "Compare variable groups"
+  vars:
+    live: "{{ semaphore_config_envs_live[item.name] | default({}) }}"
+    held: "{{ semaphore_config_env_secrets[item.name] | default({}) }}"
+    want: "{{ item.secrets | default([]) }}"
+    new: "{{ want | rejectattr('name', 'in', held) | list }}"
+    upd: >-
+      {{ want | selectattr('name', 'in', held) | list
+      if semaphore_config_rotate | bool else [] }}
+    differs: >-
+      {{ ([] if (live.json | default('{}', true) | from_json)
+      == (item.vars | default({})) else ['variables'])
+      + ([] if (live.env | default('{}', true) | from_json)
+      == (item.env | default({})) else ['environment']) }}
+    op: >-
+      {{ 'create' if item.name not in semaphore_config_envs_live
+      else ('update' if differs | length > 0 or new | length > 0
+      or upd | length > 0 else 'none') }}
+  when: op != 'none'
+  ansible.builtin.set_fact:
+    semaphore_config_plan: >-
+      {{ semaphore_config_plan + [{
+      'op': op, 'item': item, 'new': new, 'upd': upd,
+      'line': ['variable group ' ~ item.name ~ ': ' ~ op
+      ~ (' [existing: ' ~ (semaphore_config_envs_live | list
+      | join(', ') or 'none') ~ ']' if op == 'create' else '')
+      ~ (' (' ~ differs | join(', ') ~ ')' if differs | length > 0
+      and op == 'update' else '')]
+      + (new | map(attribute='name') | map('regex_replace', '^(.*)$',
+      'variable group ' ~ item.name ~ ': create secret \1') | list)
+      + (upd | map(attribute='name') | map('regex_replace', '^(.*)$',
+      'variable group ' ~ item.name ~ ': replace secret \1') | list)}] }}
+  loop: "{{ semaphore_config_project.environments | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Check secrets to create"
+  ansible.builtin.assert:
+    that: >-
+      (item.new + item.upd) | rejectattr('value', 'defined') | list
+      | length == 0
+      and (item.new + item.upd) | selectattr('value', 'defined')
+      | selectattr('value', 'equalto', '') | list | length == 0
+    fail_msg: >-
+      A secret of the variable group '{{ item.item.name }}' has no value.
+  no_log: true
+  loop: "{{ semaphore_config_plan }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: "Show what will change in variable groups"
+  ansible.builtin.debug:
+    msg: >-
+      {{ semaphore_config_plan | map(attribute='line') | flatten
+      | list or ['nothing to change'] }}
+
+- name: "Create or update variable groups"
+  no_log: true
+  vars:
+    live: "{{ semaphore_config_envs_live[item.item.name] | default({}) }}"
+    held: "{{ semaphore_config_env_secrets[item.item.name] | default({}) }}"
+  ansible.builtin.uri:
+    url: >-
+      {{ semaphore_config_api }}/environment{{
+      '/' ~ live.id if item.op == 'update' else '' }}
+    method: "{{ 'PUT' if item.op == 'update' else 'POST' }}"
+    headers: "{{ semaphore_config_headers }}"
+    body_format: json
+    body: >-
+      {{ live | combine({
+      'name': item.item.name,
+      'project_id': semaphore_config_pid | int,
+      'json': item.item.vars | default({}) | to_json,
+      'env': item.item.env | default({}) | to_json,
+      'secrets': item.new | semaphore_secret_ops(item.upd, held)}) }}
+    status_code: [201, 204]
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  changed_when: true
+  loop: "{{ semaphore_config_plan }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: "Read the variable groups again"
+  check_mode: false
+  when: semaphore_config_pid | int > 0
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/environment"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_envs_raw
+
+- name: "Index the variable groups again"
+  ansible.builtin.set_fact:
+    semaphore_config_envs_live: >-
+      {{ semaphore_config_envs_raw.json | default([]) | semaphore_by_name }}
+
+# vim: ft=yaml.ansible

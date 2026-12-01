@@ -1,0 +1,157 @@
+---
+# Reboots the firewall once it is safe, then checks the API and the CARP states. It never powers off.
+# See the README, "Reboot".
+- name: Check the endpoint
+  tags: always
+  ansible.builtin.include_tasks: check.yml
+
+- name: Call the firewall API
+  module_defaults:
+    opnsense_uri:
+      headers:
+        Authorization: "Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}"
+      validate_certs: "{{ opnsense_api_validate_certs }}"
+      timeout: 30
+  block:
+    - name: Read the CARP state
+      tags: check
+      opnsense_uri:
+        url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/diagnostics/interface/get_vip_status"
+        return_content: true
+      check_mode: false
+      no_log: true
+      register: _oa_carp
+
+    # 'rows' holds one record per virtual address; 'status' is the untranslated state.
+    - name: Work out CARP states
+      tags: check
+      ansible.builtin.set_fact:
+        _oa_states: >-
+          {{ _oa_carp.json.rows | d([]) | selectattr('mode', 'equalto', 'carp')
+          | map(attribute='status') | list }}
+
+    - name: Show what was read
+      tags: check
+      ansible.builtin.debug:
+        msg:
+          keys: "{{ _oa_carp.json.keys() | list }}"
+          states: "{{ _oa_states }}"
+
+    - name: Refuse a reboot that would cut the traffic
+      tags: check
+      ansible.builtin.assert:
+        that:
+          - >-
+            (_oa_states | length > 0 and ('MASTER' not in _oa_states or opnsense_api_reboot_failover | bool))
+            or (_oa_states | length == 0 and opnsense_api_reboot_standalone | bool)
+        fail_msg: >-
+          {{ 'MASTER on at least one CARP address: the peer must take over first.'
+          if 'MASTER' in _oa_states else
+          'No CARP address: add -e opnsense_reboot_standalone=true to accept the outage.' }}
+
+    - name: Reboot the firewall, check the way back
+      when: opnsense_api_reboot | bool
+      block:
+        - name: Check the API answers before the reboot
+          opnsense_uri:
+            url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/core/firmware/status"
+          check_mode: false
+          no_log: true
+
+        - name: Reboot (never power off)
+          opnsense_uri:
+            url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/core/firmware/reboot"
+            method: POST
+            body_format: json
+            body: {}
+          no_log: true
+
+        - name: Note the time of the order
+          ansible.builtin.command: date +%s
+          register: _oa_t0
+          changed_when: false
+
+        # The probe goes through the API endpoint, so only the firewall meant can answer (curl prints 000 otherwise).
+        - name: Wait for the firewall to go down
+          ansible.builtin.command: "curl -k -s -o /dev/null --max-time 2 -w %{http_code} https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/core/firmware/status"
+          register: _oa_down
+          failed_when: false
+          until: _oa_down.stdout == '000'
+          retries: "{{ opnsense_api_reboot_down_tries }}"
+          delay: 1
+          changed_when: false
+
+        - name: Refuse a reboot that never started
+          ansible.builtin.assert:
+            that:
+              - _oa_down.stdout == '000'
+            fail_msg: "The API kept answering for {{ opnsense_api_reboot_down_tries }} tries: the reboot did not start."
+            quiet: true
+
+        - name: Note the time it went down
+          ansible.builtin.command: date +%s
+          register: _oa_t1
+          changed_when: false
+
+        - name: Reset the return flag
+          ansible.builtin.set_fact:
+            _oa_back: false
+
+        - name: Wait for the firewall to come back
+          ansible.builtin.include_tasks:
+            file: reboot-up-try.yml
+            apply:
+              tags:
+                - reboot-up-try
+          tags:
+            - reboot-up-try
+          loop: "{{ range(opnsense_api_reboot_up_tries | int) | list }}"
+          loop_control:
+            loop_var: _oa_try
+          when: not _oa_back
+
+        - name: Refuse a firewall that does not come back
+          ansible.builtin.assert:
+            that:
+              - _oa_back
+            fail_msg: "The API did not answer again after {{ opnsense_api_reboot_up_tries }} tries."
+            quiet: true
+
+        - name: Note the time it came back
+          ansible.builtin.command: date +%s
+          register: _oa_t2
+          changed_when: false
+
+        - name: Show the timing
+          ansible.builtin.debug:
+            msg: "Down {{ (_oa_t1.stdout | int) - (_oa_t0.stdout | int) }} s and answering again {{ (_oa_t2.stdout | int) - (_oa_t0.stdout | int) }} s after the order."
+
+        - name: Prove which firewall came back
+          ansible.builtin.include_tasks:
+            file: identity.yml
+            apply:
+              tags:
+                - identity
+          tags:
+            - identity
+
+        - name: Read the CARP state again
+          opnsense_uri:
+            url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/diagnostics/interface/get_vip_status"
+            return_content: true
+          check_mode: false
+          no_log: true
+          register: _oa_after
+          until: _oa_after.status | d(0) == 200
+          retries: 12
+          delay: 5
+
+        - name: Check the CARP states are back
+          ansible.builtin.assert:
+            that:
+              - >-
+                (_oa_after.json.rows | d([]) | selectattr('mode', 'equalto', 'carp')
+                | map(attribute='status') | list) == _oa_states
+            fail_msg: "The CARP states differ from those read before the reboot."
+
+# vim: ft=yaml.ansible

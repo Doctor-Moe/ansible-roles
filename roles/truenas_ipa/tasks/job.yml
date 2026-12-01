@@ -1,0 +1,30 @@
+---
+# Waits for the job whose ID is in _truenas_ipa_job_id when the call answered
+# with one, and fails unless it succeeds.
+- name: "Wait for the job"
+  when: _truenas_ipa_job_id is number
+  delegate_to: localhost
+  check_mode: false
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_ipa_api_host }}"
+    api_key: "{{ truenas_ipa_api_key }}"
+    validate_certs: "{{ truenas_ipa_validate_certs }}"
+    method: core.get_jobs
+    params:
+      - [["id", "=", "{{ _truenas_ipa_job_id }}"]]
+  register: _truenas_ipa_job
+  until: _truenas_ipa_job.result[0].state | d('') in ['SUCCESS', 'FAILED', 'ABORTED']
+  retries: "{{ (truenas_ipa_wait | int / 5) | int }}"
+  delay: 5
+
+- name: "Assert the job succeeded"
+  when: _truenas_ipa_job_id is number
+  ansible.builtin.assert:
+    that: _truenas_ipa_job.result[0].state == 'SUCCESS'
+    fail_msg: >-
+      The job {{ _truenas_ipa_job.result[0].state }}:
+      {{ _truenas_ipa_job.result[0].error | d('') }}
+    quiet: true
+
+# vim: ft=yaml.ansible

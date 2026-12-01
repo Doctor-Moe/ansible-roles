@@ -1,0 +1,160 @@
+---
+- name: "Renew the token of the admin API"
+  ansible.builtin.import_tasks: token.yml
+  tags:
+    - token
+
+# Keycloak creates a directory group only when one of its members first
+# signs in, and a role cannot be bound to a group that does not exist
+# yet: the groups are imported by the mapper's synchronisation first.
+- name: "List the directory groups the realm and client roles are granted to"
+  ansible.builtin.set_fact:
+    _keycloak_config_wanted_groups: >-
+      {{ (keycloak_config_roles | map(attribute='groups', default=[]) | flatten
+      + keycloak_config_clients | map(attribute='roles', default=[]) | flatten
+      | map(attribute='groups', default=[]) | flatten) | unique | list }}
+
+- name: "Bind roles to directory groups"
+  when: _keycloak_config_wanted_groups | length > 0
+  block:
+    # Read-only, so it also runs under --check: Keycloak replaces the masked
+    # credential with the one stored for the component.
+    - name: "Find the LDAP federation"
+      delegate_to: localhost
+      run_once: true
+      check_mode: false
+      no_log: true
+      ansible.builtin.uri:
+        url: >-
+          {{ keycloak_config_url }}/admin/realms/{{ keycloak_config_realm
+          }}/components?type=org.keycloak.storage.UserStorageProvider&name={{
+          keycloak_config_ldap_name | urlencode }}
+        headers:
+          Authorization: "Bearer {{ _keycloak_config_token.json.access_token }}"
+        ca_path: "{{ keycloak_config_ca_file | d(omit, true) }}"
+      register: _keycloak_config_federation
+
+    - name: "Try the bind to the directory"
+      when: _keycloak_config_federation.json | length > 0
+      delegate_to: localhost
+      run_once: true
+      check_mode: false
+      failed_when: false
+      no_log: true
+      ansible.builtin.uri:
+        url: >-
+          {{ keycloak_config_url }}/admin/realms/{{ keycloak_config_realm
+          }}/testLDAPConnection
+        method: POST
+        body_format: json
+        body:
+          action: testAuthentication
+          componentId: "{{ _keycloak_config_federation.json[0].id }}"
+          connectionUrl: "{{ keycloak_config_ldap_url | join(' ') }}"
+          authType: simple
+          bindDn: "{{ keycloak_config_ldap_bind_dn }}"
+          bindCredential: "**********"
+          useTruststoreSpi: ldapsOnly
+        headers:
+          Authorization: "Bearer {{ _keycloak_config_token.json.access_token }}"
+        status_code: [200, 204, 400, 401, 403, 404, 500]
+        return_content: true
+        ca_path: "{{ keycloak_config_ca_file | d(omit, true) }}"
+      register: _keycloak_config_bind_test
+
+    - name: "Assert Keycloak binds to the directory"
+      when: _keycloak_config_federation.json | length > 0
+      ansible.builtin.assert:
+        that:
+          - _keycloak_config_bind_test.status in [200, 204]
+        fail_msg: >-
+          Keycloak cannot bind to the directory as
+          '{{ keycloak_config_ldap_bind_dn }}' on
+          {{ keycloak_config_ldap_url | join(' ') }}: HTTP
+          {{ _keycloak_config_bind_test.status }}
+          {{ _keycloak_config_bind_test.content | d('') }}
+
+    - name: "Look up the groups Keycloak knows"
+      ansible.builtin.include_tasks:
+        file: groups-lookup.yml
+        apply:
+          tags:
+            - groups-lookup
+      tags:
+        - groups-lookup
+
+    - name: "Import missing groups from the directory"
+      when:
+        - _keycloak_config_missing_groups | length > 0
+        - not ansible_check_mode
+      ansible.builtin.include_tasks:
+        file: groups-sync.yml
+        apply:
+          tags:
+            - groups-sync
+      tags:
+        - groups-sync
+
+    # In check mode a group still to import cannot be looked up, nor a role
+    # the check did not create.
+    - name: "Bind each role to its groups"
+      when:
+        - item.1 in _keycloak_config_known_groups
+        - item.0.name not in _keycloak_config_absent_roles
+      delegate_to: localhost
+      run_once: true
+      # The module's diff is a list the ansible.posix callback cannot print.
+      diff: false
+      middleware_automation.keycloak.keycloak_realm_rolemapping:
+        realm: "{{ keycloak_config_realm }}"
+        group_name: "{{ item.1 }}"
+        roles:
+          - name: "{{ item.0.name }}"
+        state: present
+      loop: >-
+        {{ keycloak_config_roles | subelements('groups', skip_missing=True) }}
+      loop_control:
+        label: "{{ item.0.name }} <- {{ item.1 }}"
+
+    # Keycloak caches a user with the groups read at load time, so a group added later is missed.
+    # Emptying the cache makes the next sign-in read the groups again; nobody is signed out.
+    - name: "Renew the token before the cache is cleared"
+      when: not ansible_check_mode
+      ansible.builtin.import_tasks: token.yml
+      tags:
+        - token
+
+    - name: "Drop the cached users so that the new bindings apply"
+      when: not ansible_check_mode
+      delegate_to: localhost
+      run_once: true
+      no_log: true
+      ansible.builtin.uri:
+        url: >-
+          {{ keycloak_config_url }}/admin/realms/{{ keycloak_config_realm
+          }}/clear-user-cache
+        method: POST
+        status_code: [200, 204]
+        headers:
+          Authorization: "Bearer {{ _keycloak_config_token.json.access_token }}"
+        ca_path: "{{ keycloak_config_ca_file | d(omit, true) }}"
+      changed_when: false
+
+    # Only reached under --check: the bindings wait for what is missing.
+    - name: "Preview bindings that wait for a role or a group"
+      when:
+        - ansible_check_mode
+        - item.1 not in _keycloak_config_known_groups
+          or item.0.name in _keycloak_config_absent_roles
+      ansible.builtin.debug:
+        msg: >-
+          Role '{{ item.0.name }}' will be bound to group '{{ item.1 }}' once
+          {{ 'the role' if item.0.name in _keycloak_config_absent_roles
+          else 'the group' }} exists.
+      changed_when: true
+      loop: >-
+        {{ keycloak_config_roles | subelements('groups', skip_missing=True) }}
+      loop_control:
+        label: "{{ item.0.name }} <- {{ item.1 }}"
+
+# vim: ft=yaml.ansible

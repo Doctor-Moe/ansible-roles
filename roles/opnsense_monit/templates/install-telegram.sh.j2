@@ -1,0 +1,34 @@
+#!/bin/sh
+# Installs the Telegram relay and its settings; prints CHANGED when a file was rewritten.
+set -e
+umask 077
+changed=0
+relay={{ opnsense_monit_telegram_script | quote }}
+conf=/usr/local/etc/monit-telegram.conf
+
+tmp=$(mktemp -t monit-telegram)
+cat > "$tmp" <<'RELAY_EOF'
+{{ lookup('ansible.builtin.file', 'monit-telegram.sh') }}
+RELAY_EOF
+if ! cmp -s "$tmp" "$relay"; then
+    install -o root -g wheel -m 0700 "$tmp" "$relay"
+    changed=1
+fi
+rm -f "$tmp"
+
+tmp=$(mktemp -t monit-telegram)
+printf 'TOKEN=%s\nCHAT=%s\n' {{ opnsense_monit_telegram_token | quote }} {{ opnsense_monit_telegram_chat_id | quote }} > "$tmp"
+if ! cmp -s "$tmp" "$conf"; then
+    install -o root -g wheel -m 0600 "$tmp" "$conf"
+    changed=1
+fi
+rm -f "$tmp"
+
+# Monit refuses a control file others can read, and a configuration reload rewrites it as 0644.
+if [ "$(stat -f %Lp /usr/local/etc/monitrc)" != 600 ]; then
+    chmod 0600 /usr/local/etc/monitrc
+    changed=1
+fi
+
+[ "$changed" = 1 ] && echo CHANGED
+exit 0

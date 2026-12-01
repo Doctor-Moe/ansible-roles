@@ -1,0 +1,23 @@
+---
+# Authenticates, then switches the failure alert on for the declared projects and for the declared
+# users: Semaphore mails a user flagged for alerts when a task of an alerting project fails.
+# The mail relay itself is the role semaphore's `semaphore_email_alert`.
+
+- name: "Authenticate"
+  ansible.builtin.include_tasks:
+    file: session.yml
+    apply:
+      tags:
+        - run
+        - semaphore_config-alerts
+
+- name: "Switch alerts on for declared projects and users"
+  when: semaphore_config_alerts | length > 0
+  ansible.builtin.include_tasks:
+    file: alerts.yml
+    apply:
+      tags:
+        - run
+        - semaphore_config-alerts
+
+# vim: ft=yaml.ansible

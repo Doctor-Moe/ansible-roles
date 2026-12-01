@@ -1,0 +1,75 @@
+---
+- name: Check the REST API endpoint is given
+  ansible.builtin.include_role:
+    name: opnsense_api
+    apply:
+      tags:
+        - tailscale
+  tags:
+    - tailscale
+
+- name: Write settings
+  when: opnsense_tailscale_settings|length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: setting
+    apply:
+      tags:
+        - tailscale
+  tags:
+    - tailscale
+  vars:
+    opnsense_api_module: tailscale/settings
+    opnsense_api_root: settings
+    opnsense_api_actions: {get: get, set: set}
+    opnsense_api_wanted: "{{ opnsense_tailscale_settings }}"
+
+- name: Write the node authentication
+  when: opnsense_tailscale_auth|length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: setting
+    apply:
+      tags:
+        - tailscale
+  tags:
+    - tailscale
+  vars:
+    opnsense_api_module: tailscale/authentication
+    opnsense_api_root: authentication
+    opnsense_api_actions: {get: get, set: set}
+    opnsense_api_wanted: "{{ opnsense_tailscale_auth }}"
+    opnsense_api_no_log: true
+    # The plugin reads the key only when the service starts: a service that ran without it stays in NeedsLogin.
+    opnsense_api_apply: tailscale/service/restart
+
+- name: Write advertised routes
+  when: opnsense_tailscale_routes|length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - tailscale
+  tags:
+    - tailscale
+  vars:
+    opnsense_api_module: tailscale/settings
+    opnsense_api_root: subnet4
+    opnsense_api_actions:
+      search: searchSubnet
+      get: getSubnet
+      add: addSubnet
+      set: setSubnet
+    opnsense_api_match: [subnet]
+    opnsense_api_label: subnet
+    opnsense_api_apply: tailscale/settings/reload
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for r in opnsense_tailscale_routes -%}
+      {%-   set _ = out.append({
+              'subnet': r.subnet, 'description': r.descr | d('')}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# vim: ft=yaml.ansible

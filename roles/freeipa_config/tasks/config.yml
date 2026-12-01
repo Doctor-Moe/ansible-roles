@@ -1,0 +1,11 @@
+---
+# The default domain of the address FreeIPA gives to a user declared without 'email'; it does not touch existing users.
+- name: "Ensure the default e-mail domain"
+  when: freeipa_config_email_domain | length > 0
+  freeipa.ansible_freeipa.ipaconfig:
+    ipaadmin_principal: "{{ freeipa_config_admin_principal }}"
+    ipaadmin_password: "{{ freeipa_config_admin_password }}"
+    emaildomain: "{{ freeipa_config_email_domain }}"
+  no_log: true
+
+# vim: ft=yaml.ansible

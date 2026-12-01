@@ -1,0 +1,214 @@
+---
+# Creates missing declared objects and corrects those whose declared fields differ; nothing is deleted.
+# Sets opnsense_api_created, opnsense_api_updated (labels) and opnsense_api_found (uuid and fields).
+- name: Check the endpoint and the call
+  ansible.builtin.include_tasks:
+    file: check.yml
+    apply:
+      tags:
+        - opnsense_api-check
+  tags:
+    - opnsense_api-check
+
+- name: Check the call is complete
+  ansible.builtin.assert:
+    that:
+      - opnsense_api_module|length > 0
+      - opnsense_api_root|length > 0
+      - opnsense_api_match|length > 0
+    fail_msg: opnsense_api_module, _root and _match are required.
+    quiet: true
+
+- name: Set the request base
+  ansible.builtin.set_fact:
+    _oa_url: >-
+      https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/{{
+      opnsense_api_module }}
+    _oa_auth: >-
+      Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}
+
+# Read-only: also done under --check.
+- name: Read objects
+  delegate_to: localhost
+  check_mode: false
+  opnsense_uri:
+    url: >-
+      {{ _oa_url }}/{{ opnsense_api_actions.search }}?current=1&rowCount=-1
+    headers:
+      Authorization: "{{ _oa_auth }}"
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    timeout: 30
+    return_content: true
+  register: _oa_rows
+  no_log: "{{ opnsense_api_no_log }}"
+
+# The grid shows some of the fields: each object is read in full.
+- name: Read each object in full
+  delegate_to: localhost
+  check_mode: false
+  opnsense_uri:
+    url: "{{ _oa_url }}/{{ opnsense_api_actions['get'] }}/{{ item.uuid }}"
+    headers:
+      Authorization: "{{ _oa_auth }}"
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    timeout: 30
+    return_content: true
+  register: _oa_full
+  no_log: "{{ opnsense_api_no_log }}"
+  loop: "{{ _oa_rows.json.rows | d([], true) }}"
+  loop_control:
+    label: "{{ item.uuid }}"
+
+- name: Keep what was read
+  ansible.builtin.set_fact:
+    opnsense_api_found: >-
+      {{ _oa_full.results | opnsense_collect(opnsense_api_root) }}
+  no_log: "{{ opnsense_api_no_log }}"
+
+- name: Compare with what is declared
+  ansible.builtin.set_fact:
+    _oa_plan: >-
+      {{ opnsense_api_wanted
+      | opnsense_plan(opnsense_api_found, opnsense_api_match,
+      opnsense_api_create_only) }}
+  no_log: "{{ opnsense_api_no_log }}"
+
+- name: Create missing objects
+  when:
+    - opnsense_api_manage|bool
+    - opnsense_api_write | bool
+    - not ansible_check_mode
+  delegate_to: localhost
+  opnsense_uri:
+    url: "{{ _oa_url }}/{{ opnsense_api_actions.add }}"
+    method: POST
+    headers:
+      Authorization: "{{ _oa_auth }}"
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    body_format: json
+    body: "{{ {opnsense_api_root: item | opnsense_body} }}"
+    return_content: true
+  register: _oa_added
+  changed_when: true
+  failed_when: false
+  no_log: "{{ opnsense_api_no_log }}"
+  loop: "{{ _oa_plan.create }}"
+  loop_control:
+    label: "{{ item[opnsense_api_label] | d('?') }}"
+
+# The answer names the fields it refuses; it holds no secret.
+- name: Stop on an object that was refused
+  when:
+    - opnsense_api_manage|bool
+    - opnsense_api_write | bool
+    - not ansible_check_mode
+  ansible.builtin.assert:
+    that: item.json.result | d('') == 'saved'
+    fail_msg: >-
+      {{ item.item[opnsense_api_label] | d('?') }} was refused by
+      {{ opnsense_api_module }}:
+      {{ item.json.validations | d(item.json | d({})) | to_json }}
+    quiet: true
+  loop: "{{ _oa_added.results | d([]) }}"
+  loop_control:
+    label: "{{ item.item[opnsense_api_label] | d('?') }}"
+
+- name: Correct objects that differ
+  when:
+    - opnsense_api_manage|bool
+    - opnsense_api_write | bool
+    - not ansible_check_mode
+  delegate_to: localhost
+  opnsense_uri:
+    url: "{{ _oa_url }}/{{ opnsense_api_actions.set }}/{{ item.uuid }}"
+    method: POST
+    headers:
+      Authorization: "{{ _oa_auth }}"
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    body_format: json
+    body: >-
+      {{ {opnsense_api_root:
+      item.wanted | opnsense_body(opnsense_api_create_only)} }}
+    return_content: true
+  register: _oa_set
+  changed_when: true
+  failed_when: false
+  no_log: "{{ opnsense_api_no_log }}"
+  loop: "{{ _oa_plan['update'] }}"
+  loop_control:
+    label: >-
+      {{ item.wanted[opnsense_api_label] | d('?') }}:
+      {{ item.fields | join(',') }}
+
+- name: Stop on a correction that was refused
+  when:
+    - opnsense_api_manage|bool
+    - opnsense_api_write | bool
+    - not ansible_check_mode
+  ansible.builtin.assert:
+    that: item.json.result | d('') == 'saved'
+    fail_msg: >-
+      {{ item.item.wanted[opnsense_api_label] | d('?') }} was refused by
+      {{ opnsense_api_module }} (HTTP {{ item.status | d('none') }}, {{ item.msg | d('') | truncate(160) }}):
+      {{ item.json.validations | d(item.json | d(item.content | d('') | truncate(300))) | to_json }}
+    quiet: true
+  loop: "{{ _oa_set.results | d([]) }}"
+  loop_control:
+    label: "{{ item.item.wanted[opnsense_api_label] | d('?') }}"
+
+- name: Keep the summary
+  ansible.builtin.set_fact:
+    opnsense_api_created: >-
+      {{ _oa_plan.create | map(attribute=opnsense_api_label, default='?')
+      | list }}
+    opnsense_api_updated: >-
+      {{ _oa_plan['update'] | map(attribute='wanted')
+      | map(attribute=opnsense_api_label, default='?') | list }}
+
+- name: Show what changes
+  ansible.builtin.debug:
+    msg:
+      module: "{{ opnsense_api_module }}"
+      create: "{{ opnsense_api_created }}"
+      correct: "{{ opnsense_api_updated }}"
+      fields: >-
+        {{ dict(_oa_plan['update'] | map(attribute='wanted')
+        | map(attribute=opnsense_api_label, default='?')
+        | zip(_oa_plan['update'] | map(attribute='fields'))) }}
+      unchanged: "{{ _oa_plan.same | length }}"
+
+- name: Apply the change
+  when:
+    - opnsense_api_manage|bool
+    - opnsense_api_write | bool
+    - not ansible_check_mode
+    - not (opnsense_api_defer_apply | d(false) | bool)
+    - opnsense_api_apply|length > 0
+    - (_oa_plan.create + _oa_plan['update'])|length > 0
+  delegate_to: localhost
+  opnsense_uri:
+    url: >-
+      https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/{{
+      opnsense_api_apply }}
+    method: POST
+    headers:
+      Authorization: "{{ _oa_auth }}"
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    body_format: json
+    body: {}
+    timeout: 120
+  changed_when: true
+
+- name: Remember the apply for the end
+  when:
+    - opnsense_api_manage|bool
+    - opnsense_api_write | bool
+    - not ansible_check_mode
+    - opnsense_api_defer_apply | d(false) | bool
+    - opnsense_api_apply|length > 0
+    - (_oa_plan.create + _oa_plan['update'])|length > 0
+  ansible.builtin.set_fact:
+    opnsense_api_pending: >-
+      {{ (opnsense_api_pending | d([]) + [opnsense_api_apply]) | unique }}
+
+# vim: ft=yaml.ansible

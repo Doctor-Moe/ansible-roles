@@ -1,0 +1,9 @@
+---
+# Remote destinations; one entry per address family, because a destination has one transport.
+# Each: {description, hostname, port, transport (udp4, udp6, tcp4, tcp6), facility, level, program}.
+opnsense_syslog_destinations: []
+
+# Set it for a node whose destinations came from a configuration sync, never for the node that writes them: the service would restart twice.
+opnsense_syslog_reconfigure: false
+
+# vim: ft=yaml.ansible

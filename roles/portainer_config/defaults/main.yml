@@ -1,0 +1,42 @@
+---
+# Everything runs on the host that runs Portainer, against its API (a controller that cannot reach the
+# host's network would fail otherwise).
+
+# Base URL of the Portainer API as seen from the host; the local listener has a self-signed certificate.
+portainer_config_url: https://127.0.0.1:9443
+portainer_config_validate_certs: false
+# Access token of an administrator (Portainer: My account, Access tokens). Mandatory.
+portainer_config_api_token: ""
+
+# Environment (id of the Docker/Podman endpoint) whose access the teams below receive.
+portainer_config_environment_id: 2
+
+# Teams created when missing, with the role they hold on the environment
+# (4 is Read-only User in Portainer Business).
+portainer_config_teams: []
+#  - {name: Auditors, role_id: 4}
+
+# OAuth provider. Skipped while 'portainer_config_oauth_client_id' is empty.
+portainer_config_oauth_client_id: ""
+# Portainer never returns the secret: it is sent only when the client id changes, or when
+# 'portainer_config_oauth_secret_force' is true.
+portainer_config_oauth_client_secret: ""
+portainer_config_oauth_secret_force: false
+portainer_config_oauth_authorization_uri: ""
+portainer_config_oauth_access_token_uri: ""
+portainer_config_oauth_resource_uri: ""
+portainer_config_oauth_redirect_uri: ""
+portainer_config_oauth_logout_uri: ""
+portainer_config_oauth_user_identifier: preferred_username
+portainer_config_oauth_scopes: openid email profile
+# Create a Portainer user at the first sign-in.
+portainer_config_oauth_auto_create_users: true
+# Claim holding the roles or groups of the user, and what it maps to.
+portainer_config_oauth_claim_name: ""
+# Users whose claim matches one of these regular expressions become administrators.
+portainer_config_oauth_admin_claim_regexes: []
+# Users whose claim matches 'regex' join the team named 'team' (one of portainer_config_teams).
+portainer_config_oauth_team_claims: []
+#  - {regex: '^IT_Auditor$', team: Auditors}
+# Hide the internal sign-in form (the administrator keeps the local account either way).
+portainer_config_hide_internal_auth: false

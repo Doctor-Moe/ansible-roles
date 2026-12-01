@@ -1,0 +1,120 @@
+---
+- name: "Work out missing vdevs"
+  ansible.builtin.set_fact:
+    _truenas_storage_live: >-
+      {{ _truenas_storage_pools_live | selectattr('name', 'equalto', _truenas_storage_pool.name) | first | default({}, true) }}
+    _truenas_storage_have: >-
+      {% set ns = namespace(v=[]) %}
+      {% for pool in _truenas_storage_pools_live if pool.name == _truenas_storage_pool.name %}
+      {% for vdev in pool.topology.data %}
+      {% set ns.v = ns.v + [vdev.children | map(attribute='disk') | map('extract', _truenas_storage_serial_of) | sort | list] %}
+      {% endfor %}
+      {% endfor %}
+      {{ ns.v | to_json }}
+
+- name: "Pick vdevs to add"
+  ansible.builtin.set_fact:
+    _truenas_storage_missing: >-
+      {% set ns = namespace(m=[]) %}
+      {% for vdev in _truenas_storage_pool.vdevs %}
+      {% if (vdev.serials | sort | list) not in (_truenas_storage_have | from_json) %}
+      {% set ns.m = ns.m + [{'type': vdev.type | default('MIRROR') | upper, 'disks': vdev.serials | map('extract', _truenas_storage_name_of) | list}] %}
+      {% endif %}
+      {% endfor %}
+      {{ ns.m | to_json }}
+  vars:
+    _truenas_storage_name_of: "{{ dict(_truenas_storage_serial_of.values() | zip(_truenas_storage_serial_of.keys())) }}"
+
+- name: "Stop unless pool is healthy and disks to add are unused"
+  ansible.builtin.assert:
+    that:
+      - _truenas_storage_live | length == 0 or _truenas_storage_live.healthy
+      - (_truenas_storage_pool.vdevs | map(attribute='serials') | flatten
+        | difference(_truenas_storage_serial_of.values() | list)) | length == 0
+      - (_truenas_storage_disks | selectattr('serial', 'in', _truenas_storage_missing_serials)
+        | rejectattr('pool', 'none') | list) | length == 0
+    fail_msg: "{{ _truenas_storage_pool.name }}: a disk is unknown, already in a pool, or the pool is not healthy."
+    quiet: true
+  vars:
+    _truenas_storage_missing_serials: >-
+      {{ _truenas_storage_missing | from_json | map(attribute='disks') | flatten
+      | map('extract', _truenas_storage_serial_of) | list }}
+
+- name: "Make the pool"
+  when:
+    - _truenas_storage_live | length == 0
+    - not ansible_check_mode
+  delegate_to: localhost
+  no_log: "{{ truenas_storage_no_log }}"
+  truenas_api:
+    method: pool.create
+    write: true
+    timeout: 120
+    params:
+      - name: "{{ _truenas_storage_pool.name }}"
+        topology:
+          data: "{{ _truenas_storage_missing | from_json }}"
+  register: _truenas_storage_create_job
+
+- name: "Extend the pool"
+  when:
+    - _truenas_storage_live | length > 0
+    - _truenas_storage_missing | from_json | length > 0
+    - not ansible_check_mode
+  delegate_to: localhost
+  no_log: "{{ truenas_storage_no_log }}"
+  truenas_api:
+    method: pool.update
+    write: true
+    timeout: 120
+    params:
+      - "{{ _truenas_storage_live.id }}"
+      - topology:
+          data: "{{ _truenas_storage_missing | from_json }}"
+  register: _truenas_storage_extend_job
+
+- name: "Wait for the pool creation"
+  when: _truenas_storage_create_job is changed
+  delegate_to: localhost
+  no_log: "{{ truenas_storage_no_log }}"
+  truenas_api:
+    method: core.job_wait
+    write: true
+    timeout: "{{ truenas_storage_job_timeout }}"
+    params: ["{{ _truenas_storage_create_job.result }}"]
+
+- name: "Wait for the pool extension"
+  when: _truenas_storage_extend_job is changed
+  delegate_to: localhost
+  no_log: "{{ truenas_storage_no_log }}"
+  truenas_api:
+    method: core.job_wait
+    write: true
+    timeout: "{{ truenas_storage_job_timeout }}"
+    params: ["{{ _truenas_storage_extend_job.result }}"]
+
+- name: "Read the pool back"
+  when: not ansible_check_mode
+  delegate_to: localhost
+  no_log: "{{ truenas_storage_no_log }}"
+  truenas_api:
+    method: pool.query
+    params: "{{ [[['name', '=', _truenas_storage_pool.name]]] }}"
+  register: _truenas_storage_pool_now
+
+- name: "Stop unless the pool exists, is healthy and holds every vdev"
+  when: not ansible_check_mode
+  ansible.builtin.assert:
+    that:
+      - _truenas_storage_pool_now.result | length == 1
+      - _truenas_storage_pool_now.result[0].healthy
+      - (_truenas_storage_pool_now.result[0].topology.data | length) >= (_truenas_storage_pool.vdevs | length)
+    fail_msg: "{{ _truenas_storage_pool.name }}: missing, unhealthy or short of vdevs after the pool job."
+    quiet: true
+
+- name: "Report what is to be done"
+  when: ansible_check_mode
+  ansible.builtin.debug:
+    msg: >-
+      {{ _truenas_storage_pool.name }}: {{ 'to create' if _truenas_storage_live | length == 0 else 'present' }},
+      vdevs to add: {{ _truenas_storage_missing | from_json | map(attribute='disks') | list }}

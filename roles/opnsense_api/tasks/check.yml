@@ -1,0 +1,32 @@
+---
+# Included by every task file that calls the API.
+- name: Check the REST API endpoint is given
+  tags: always
+  ansible.builtin.assert:
+    that:
+      - opnsense_api_host|length > 0
+      - opnsense_api_key|length > 0
+      - opnsense_api_secret|length > 0
+    fail_msg: >-
+      opnsense_api_host, opnsense_api_key and opnsense_api_secret are
+      required.
+    quiet: true
+
+# Proved once per run and endpoint; always, so that a preview proves it too.
+- name: Prove which firewall answers, once
+  tags: always
+  when: opnsense_api_identity_addresses | length > 0 and (_oa_identity_done | d('')) != opnsense_api_host ~ ':' ~ opnsense_api_port
+  block:
+    - name: Prove which firewall answers
+      tags: always
+      ansible.builtin.include_tasks:
+        file: identity.yml
+        apply:
+          tags: always
+
+    - name: Remember the endpoint
+      tags: always
+      ansible.builtin.set_fact:
+        _oa_identity_done: "{{ opnsense_api_host }}:{{ opnsense_api_port }}"
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,38 @@
+---
+# Run from the controller, which trusts only the FreeIPA CA. The retries
+# cover the web UI restart: at most 12 attempts, 5 s apart.
+# no_log: the command line and the output name the temporary directory.
+- name: "Connect to the web UI with the FreeIPA CA as the only root"
+  no_log: true
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --silent
+      - --show-error
+      - --max-time
+      - "15"
+      - --cacert
+      - ca.crt
+      - --output
+      - /dev/null
+      - "https://{{ truenas_certificate_names[0] }}/"
+    chdir: "{{ _truenas_certificate_tmp.path }}"
+  register: _truenas_certificate_verify
+  until: _truenas_certificate_verify.rc == 0
+  retries: 12
+  delay: 5
+
+- name: "Assert certificate verifies for the first name"
+  ansible.builtin.assert:
+    that:
+      - _truenas_certificate_verify.rc == 0
+    fail_msg: >-
+      The web UI does not present a certificate that verifies for
+      {{ truenas_certificate_names[0] }} against the FreeIPA CA
+      (exit code {{ _truenas_certificate_verify.rc }}).
+    quiet: true
+
+# vim: ft=yaml.ansible

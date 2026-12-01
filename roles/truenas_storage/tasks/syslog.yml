@@ -1,0 +1,36 @@
+---
+# Sets the remote syslog servers from truenas_storage_syslog_servers (items of host and transport); an empty list leaves them alone.
+# Only the two fields are sent, the rest of an item keeps the server's default, and nothing is written when the server already holds the list.
+- name: "Set syslog servers"
+  when: truenas_storage_syslog_servers | length > 0
+  module_defaults:
+    truenas_api:
+      host: "{{ truenas_storage_api_host }}"
+      api_key: "{{ truenas_storage_api_key }}"
+      validate_certs: "{{ truenas_storage_validate_certs }}"
+  block:
+    - name: "Read the advanced configuration"
+      delegate_to: localhost
+      check_mode: false
+      no_log: true
+      truenas_api:
+        method: system.advanced.config
+      register: _tn_advanced
+
+    - name: "Work out syslog servers"
+      ansible.builtin.set_fact:
+        _tn_syslog_want: "{{ truenas_storage_syslog_servers | map('dict2items') | map('selectattr', 'key', 'in', ['host', 'transport']) | map('items2dict') | list }}"
+        _tn_syslog_now: "{{ _tn_advanced.result.syslogservers | d([]) | map('dict2items') | map('selectattr', 'key', 'in', ['host', 'transport']) | map('items2dict') | list }}"
+
+    - name: "Show what changes"
+      ansible.builtin.debug:
+        msg: "{{ _tn_syslog_now }} -> {{ _tn_syslog_want }}"
+
+    - name: "Change syslog servers"
+      when: _tn_syslog_want != _tn_syslog_now
+      delegate_to: localhost
+      no_log: true
+      truenas_api:
+        method: system.advanced.update
+        params: ["{{ {'syslogservers': _tn_syslog_want} }}"]
+        write: true

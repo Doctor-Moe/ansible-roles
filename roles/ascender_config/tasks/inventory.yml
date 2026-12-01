@@ -1,0 +1,51 @@
+---
+# An inventory is filled from a file of a project, read again before each job.
+
+- name: "Create the inventory {{ ascender_inventory.name }}"
+  ansible.builtin.include_tasks:
+    file: upsert.yml
+    apply:
+      tags:
+        - upsert
+  tags:
+    - upsert
+  vars:
+    _ep: inventories
+    _name: "{{ ascender_project.name }}/{{ ascender_inventory.name }}"
+    _lookup: {name: "{{ ascender_inventory.name }}", organization: "{{ ascender_config_ids['organizations/' ~ ascender_project.name] }}"}
+    _body: {description: "{{ ascender_inventory.description | default('') }}"}
+
+- name: "Create the source of the inventory {{ ascender_inventory.name }}"
+  ansible.builtin.include_tasks:
+    file: upsert.yml
+    apply:
+      tags:
+        - upsert
+  tags:
+    - upsert
+  vars:
+    _ep: inventory_sources
+    _name: "{{ ascender_project.name }}/{{ ascender_inventory.name }}"
+    _lookup: {name: "{{ ascender_inventory.name }}", inventory: "{{ ascender_config_ids['inventories/' ~ ascender_project.name ~ '/' ~ ascender_inventory.name] }}"}
+    _body:
+      source: scm
+      source_project: "{{ ascender_config_ids['projects/' ~ ascender_project.name ~ '/' ~ ascender_inventory.repository] }}"
+      source_path: "{{ ascender_inventory.path }}"
+      overwrite: true
+      update_on_launch: true
+      execution_environment: "{{ ascender_config_ee_id }}"
+
+- name: "Load the inventory {{ ascender_inventory.name }} once"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/inventory_sources/{{ _ascender_id }}/update/"
+    method: POST
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    status_code: [202, 405]
+  changed_when: true
+  when: _created is defined and _created is not skipped
+
+# vim: ft=yaml.ansible

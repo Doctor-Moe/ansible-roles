@@ -1,0 +1,54 @@
+---
+# Names follow one pattern: <service>-check, <service>-<member>,
+# <service>-backend, <service>-frontend, with -ipv6 added for the IPv6
+# objects.
+- name: Build health checks and servers
+  ansible.builtin.set_fact:
+    _oh_checks: >-
+      {%- set out = [] -%}
+      {%- for s in opnsense_haproxy_services -%}
+      {%-   set h = s.health | d({'type': 'tcp'}) -%}
+      {%-   set body = {
+              'name': s.name ~ '-check',
+              'description': 'Health of ' ~ s.name,
+              'type': h.type | d('tcp'),
+              'interval': '2s',
+              'ssl': 'ssl' if h.tls | d(false) else 'nopref',
+              'checkport': h.port | d('')} -%}
+      {%-   if body.type == 'http' -%}
+      {%-     set _ = body.update({
+                'http_method': 'get',
+                'http_uri': h.path | d('/'),
+                'http_expressionEnabled': h.expect is defined,
+                'http_expression': 'status',
+                'http_value': h.expect | d('') | string}) -%}
+      {%-   endif -%}
+      {%-   set _ = out.append(body) -%}
+      {%- endfor -%}
+      {{ out }}
+    # A TLS health check verifies the member against the internal authority imported below; the data path is TCP passthrough.
+    _oh_servers: >-
+      {%- set out = [] -%}
+      {%- for s in opnsense_haproxy_services -%}
+      {%-   for f in opnsense_haproxy_families
+              if f == 4 or s.vip6 is defined -%}
+      {%-     for m in s.members
+                if m['addr' ~ f] is defined -%}
+      {%-       set _ = out.append({
+                  'enabled': true,
+                  'name': s.name ~ '-' ~ m.name
+                          ~ ('' if f == 4 else '-ipv6'),
+                  'description': m.name ~ ' for ' ~ s.name,
+                  'address': m['addr' ~ f],
+                  'port': s.member_port | d(s.port),
+                  'checkport': (s.health | d({})).port | d(''),
+                  'mode': 'active',
+                  'ssl': false,
+                  'sslVerify': (s.health | d({})).tls | d(false),
+                  'sslCA': _oh_ca_refid if (s.health | d({})).tls | d(false) else ''}) -%}
+      {%-     endfor -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+# vim: ft=yaml.ansible

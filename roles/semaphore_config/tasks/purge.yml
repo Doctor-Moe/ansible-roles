@@ -1,0 +1,57 @@
+---
+# Deletes old task history, with the logs, from the projects. Entry point
+# 'tasks_from: purge'; a check-mode run lists what would be deleted. A task
+# that is not finished is never deleted.
+
+- name: "Check purge settings"
+  ansible.builtin.assert:
+    that:
+      - semaphore_config_purge_keep_days | int >= 0
+      - semaphore_config_purge_keep_last | int >= 0
+      - semaphore_config_api_token | length > 0
+        or (semaphore_config_admin | length > 0
+        and semaphore_config_admin_password | length > 0)
+    fail_msg: >-
+      Give 'semaphore_config_purge_keep_days' and
+      'semaphore_config_purge_keep_last' as whole numbers, and either
+      'semaphore_config_api_token' or 'semaphore_config_admin' with
+      'semaphore_config_admin_password'.
+  no_log: true
+
+- name: "Authenticate"
+  ansible.builtin.include_tasks:
+    file: session.yml
+    apply:
+      tags:
+        - session
+  tags:
+    - session
+
+- name: "Read projects"
+  check_mode: false
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_url }}/api/projects"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_projects_live
+
+- name: "Purge tasks of each project"
+  vars:
+    semaphore_config_purge_pass: 1
+  ansible.builtin.include_tasks:
+    file: purge-project.yml
+    apply:
+      tags:
+        - purge-project
+  tags:
+    - purge-project
+  loop: >-
+    {{ semaphore_config_projects_live.json
+    | selectattr('name', 'in', semaphore_config_purge_projects)
+    | list if semaphore_config_purge_projects | length > 0
+    else semaphore_config_projects_live.json }}
+  loop_control:
+    loop_var: semaphore_config_purge_project
+    label: "{{ semaphore_config_purge_project.name }}"
+
+# vim: ft=yaml.ansible

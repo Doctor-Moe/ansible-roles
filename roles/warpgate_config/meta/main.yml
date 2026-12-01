@@ -1,0 +1,19 @@
+---
+galaxy_info:
+  author: maintainers
+  description: >-
+    Manages the roles, SSH targets and users of a Warpgate bastion host
+    through its admin API.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - trixie
+  galaxy_tags:
+    - warpgate
+    - bastion
+
+dependencies: []
+
+# vim: ft=yaml.ansible

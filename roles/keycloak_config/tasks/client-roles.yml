@@ -1,0 +1,93 @@
+---
+- name: "Renew the token of the admin API"
+  ansible.builtin.import_tasks: token.yml
+  tags:
+    - token
+
+# Client roles reach the access token under resource_access.<client>.roles,
+# through Keycloak's default 'roles' scope: no mapper is declared.
+- name: "List client roles"
+  ansible.builtin.set_fact:
+    _keycloak_config_client_roles: >-
+      {{ keycloak_config_clients | selectattr('roles', 'defined')
+      | subelements('roles') | list }}
+    _keycloak_config_client_bindings: []
+
+- name: "List their group bindings"
+  ansible.builtin.set_fact:
+    _keycloak_config_client_bindings: >-
+      {{ _keycloak_config_client_bindings
+      + item.1.groups | d([]) | map('community.general.dict_kv', 'group')
+      | map('combine', {'client_id': item.0.client_id, 'role': item.1.name})
+      | list }}
+  loop: "{{ _keycloak_config_client_roles }}"
+  loop_control:
+    label: "{{ item.0.client_id }}/{{ item.1.name }}"
+
+- name: "Declare client roles"
+  when: not ansible_check_mode
+  delegate_to: localhost
+  run_once: true
+  middleware_automation.keycloak.keycloak_role:
+    realm: "{{ keycloak_config_realm }}"
+    client_id: "{{ item.0.client_id }}"
+    name: "{{ item.1.name }}"
+    description: "{{ item.1.description | d(omit) }}"
+  loop: "{{ _keycloak_config_client_roles }}"
+  loop_control:
+    label: "{{ item.0.client_id }}/{{ item.1.name }}"
+
+- name: "Bind each client role to its groups"
+  when:
+    - not ansible_check_mode
+    - item.group in _keycloak_config_known_groups | d([])
+  delegate_to: localhost
+  run_once: true
+  diff: false
+  middleware_automation.keycloak.keycloak_client_rolemapping:
+    realm: "{{ keycloak_config_realm }}"
+    client_id: "{{ item.client_id }}"
+    group_name: "{{ item.group }}"
+    roles:
+      - name: "{{ item.role }}"
+    state: present
+  loop: "{{ _keycloak_config_client_bindings }}"
+  loop_control:
+    label: "{{ item.client_id }}/{{ item.role }} <- {{ item.group }}"
+
+# Same reason as for the realm roles: cached users keep their old roles.
+# The group lookups above can outlast the minute the token lives.
+- name: "Renew the token before the cache is cleared"
+  when: not ansible_check_mode
+  ansible.builtin.import_tasks: token.yml
+  tags:
+    - token
+
+- name: "Drop the cached users so that the new bindings apply"
+  when:
+    - not ansible_check_mode
+    - _keycloak_config_client_bindings | length > 0
+  delegate_to: localhost
+  run_once: true
+  no_log: true
+  ansible.builtin.uri:
+    url: >-
+      {{ keycloak_config_url }}/admin/realms/{{ keycloak_config_realm
+      }}/clear-user-cache
+    method: POST
+    status_code: [200, 204]
+    headers:
+      Authorization: "Bearer {{ _keycloak_config_token.json.access_token }}"
+    ca_path: "{{ keycloak_config_ca_file | d(omit, true) }}"
+  changed_when: false
+
+# Only reached under --check: a client the check did not create has no roles.
+- name: "Preview client roles and their bindings"
+  when: ansible_check_mode
+  ansible.builtin.debug:
+    msg: "Client role '{{ item.client_id }}/{{ item.role }}' bound to group '{{ item.group }}'."
+  loop: "{{ _keycloak_config_client_bindings }}"
+  loop_control:
+    label: "{{ item.client_id }}/{{ item.role }} <- {{ item.group }}"
+
+# vim: ft=yaml.ansible

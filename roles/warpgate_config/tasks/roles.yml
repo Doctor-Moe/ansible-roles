@@ -1,0 +1,33 @@
+---
+- name: Create missing roles
+  when: not ansible_check_mode
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/roles"
+    method: POST
+    headers: "{{ _warpgate_config_headers }}"
+    body_format: json
+    body: {name: "{{ item.name }}", description: "{{ item.description | d('') }}"}
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [201]
+  changed_when: true
+  loop: "{{ warpgate_config_roles | rejectattr('name', 'in', _warpgate_config_roles.keys() | list) | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+
+- name: Note new roles
+  ansible.builtin.set_fact:
+    _warpgate_config_changes: >-
+      {{ _warpgate_config_changes + (warpgate_config_roles | map(attribute='name')
+      | difference(_warpgate_config_roles.keys() | list) | map('regex_replace', '^', 'create role ') | list) }}
+
+- name: Read the roles again
+  ansible.builtin.include_tasks:
+    file: read.yml
+    apply:
+      tags:
+        - read
+  tags:
+    - read
+
+# vim: ft=yaml.ansible

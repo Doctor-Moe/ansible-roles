@@ -1,0 +1,79 @@
+---
+# Admin roles gate the admin interface, apart from the access roles of the targets; the permission names are the columns of the admin role table.
+- name: Read admin roles
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/admin-roles"
+    headers: "{{ _warpgate_config_headers }}"
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [200]
+  register: _warpgate_config_admin_raw
+  check_mode: false
+  no_log: true
+
+- name: Index admin roles by name
+  ansible.builtin.set_fact:
+    _warpgate_config_admin_roles: "{{ dict(_warpgate_config_admin_raw.json | map(attribute='name') | zip(_warpgate_config_admin_raw.json)) }}"
+  no_log: true
+
+- name: Create missing admin roles
+  when: not ansible_check_mode
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/admin-roles"
+    method: POST
+    headers: "{{ _warpgate_config_headers }}"
+    body_format: json
+    body: >-
+      {{ {'name': item.name, 'description': item.description | d('')}
+      | combine(dict(_warpgate_config_admin_permissions | product([false])))
+      | combine(dict(item.permissions | d([]) | product([true]))) }}
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [201]
+  changed_when: true
+  loop: "{{ warpgate_config_admin_roles | rejectattr('name', 'in', _warpgate_config_admin_roles.keys() | list) | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+
+- name: Note new admin roles
+  ansible.builtin.set_fact:
+    _warpgate_config_changes: >-
+      {{ _warpgate_config_changes + (warpgate_config_admin_roles | map(attribute='name')
+      | difference(_warpgate_config_admin_roles.keys() | list) | map('regex_replace', '^', 'create admin role ') | list) }}
+
+- name: Read admin roles again
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/admin-roles"
+    headers: "{{ _warpgate_config_headers }}"
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [200]
+  register: _warpgate_config_admin_raw
+  check_mode: false
+  no_log: true
+
+- name: Index admin roles again
+  ansible.builtin.set_fact:
+    _warpgate_config_admin_roles: "{{ dict(_warpgate_config_admin_raw.json | map(attribute='name') | zip(_warpgate_config_admin_raw.json)) }}"
+  no_log: true
+
+- name: Grant admin roles
+  when: not ansible_check_mode and item.0.username in _warpgate_config_users and item.1 in _warpgate_config_admin_roles
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/users/{{ _warpgate_config_users[item.0.username].id }}/admin-roles/{{ _warpgate_config_admin_roles[item.1].id }}"
+    method: PUT
+    headers: "{{ _warpgate_config_headers }}"
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [200, 201, 409]
+  register: _warpgate_config_admin_granted
+  changed_when: _warpgate_config_admin_granted.status | default(0) in [200, 201]
+  loop: "{{ warpgate_config_admin_grants | subelements('admin_roles') }}"
+  loop_control:
+    label: "{{ item.0.username }}: {{ item.1 }}"
+  no_log: true
+
+- name: Note users not known yet
+  ansible.builtin.set_fact:
+    _warpgate_config_changes: >-
+      {{ _warpgate_config_changes + (warpgate_config_admin_grants | map(attribute='username')
+      | difference(_warpgate_config_users.keys() | list) | map('regex_replace', '^', 'not signed in yet: ') | list) }}
+
+# vim: ft=yaml.ansible

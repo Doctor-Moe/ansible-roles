@@ -1,0 +1,52 @@
+---
+- name: Build the declared state synchronisation
+  ansible.builtin.set_fact:
+    _oi_hasync: >-
+      {%- set out = {'pfsyncinterface': opnsense_api_interfaces[opnsense_interfaces_hasync.interface] | d(opnsense_interfaces_hasync.interface)} -%}
+      {%- for k in ['pfsyncpeerip', 'pfsyncversion', 'disablepreempt', 'pfsyncdefer', 'synchronizetoip', 'username', 'password', 'verifypeer'] if opnsense_interfaces_hasync[k] is defined -%}
+      {%-   set _ = out.update({k: opnsense_interfaces_hasync[k]}) -%}
+      {%- endfor -%}
+      {%- if opnsense_interfaces_hasync.syncitems is defined -%}
+      {%-   set _ = out.update({'syncitems': opnsense_interfaces_hasync.syncitems | join(',')}) -%}
+      {%- endif -%}
+      {{ out }}
+
+- name: Write state synchronisation
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: setting
+    apply:
+      tags:
+        - interfaces
+  tags:
+    - interfaces
+  vars:
+    opnsense_api_module: core/hasync
+    opnsense_api_root: hasync
+    opnsense_api_actions: {get: get, set: set}
+    opnsense_api_wanted: "{{ _oi_hasync }}"
+    opnsense_api_apply: core/hasync/reconfigure
+    opnsense_api_no_log: true
+
+# The account the primary logs in with lives on the backup, so the backup's run creates it.
+- name: Write synchronisation account
+  when: opnsense_interfaces_hasync_account | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      no_log: true
+  vars:
+    opnsense_api_module: auth/user
+    opnsense_api_root: user
+    opnsense_api_actions: {search: search, get: get, add: add, set: set}
+    opnsense_api_match: [name]
+    opnsense_api_label: name
+    opnsense_api_wanted:
+      - name: "{{ opnsense_interfaces_hasync_account.name }}"
+        password: "{{ opnsense_interfaces_hasync_account.password }}"
+        scope: user
+        descr: Configuration synchronisation
+        priv: page-xmlrpclibrary
+
+# vim: ft=yaml.ansible

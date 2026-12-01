@@ -1,0 +1,85 @@
+---
+- name: Check the REST API endpoint is given
+  ansible.builtin.include_role:
+    name: opnsense_api
+    apply:
+      tags:
+        - unbound
+  tags:
+    - unbound
+
+- name: Write settings
+  when: opnsense_unbound_settings|length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: setting
+    apply:
+      tags:
+        - unbound
+  tags:
+    - unbound
+  vars:
+    opnsense_api_module: unbound/settings
+    opnsense_api_root: unbound
+    opnsense_api_actions: {get: get, set: set}
+    opnsense_api_wanted: "{{ opnsense_unbound_settings }}"
+    opnsense_api_apply: unbound/service/reconfigure
+
+- name: Write Dnsmasq settings
+  when: opnsense_unbound_dnsmasq_settings|length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: setting
+    apply:
+      tags:
+        - unbound
+  tags:
+    - unbound
+  vars:
+    opnsense_api_module: dnsmasq/settings
+    opnsense_api_root: dnsmasq
+    opnsense_api_actions: {get: get, set: set}
+    opnsense_api_wanted: "{{ opnsense_unbound_dnsmasq_settings }}"
+    opnsense_api_apply: dnsmasq/service/reconfigure
+
+- name: Declare access lists
+  when: opnsense_unbound_acls|length > 0
+  ansible.builtin.include_tasks:
+    file: acls.yml
+    apply:
+      tags:
+        - acls
+  tags:
+    - acls
+
+- name: Declare the query forwarding
+  when: opnsense_unbound_forwards|length > 0
+  ansible.builtin.include_tasks:
+    file: forwards.yml
+    apply:
+      tags:
+        - forwards
+  tags:
+    - forwards
+
+- name: Declare DNS block lists
+  when: opnsense_unbound_dnsbl|length > 0
+  ansible.builtin.include_tasks:
+    file: dnsbl.yml
+    apply:
+      tags:
+        - dnsbl
+  tags:
+    - dnsbl
+
+- name: Declare host overrides
+  when: opnsense_unbound_host_overrides|length > 0
+  ansible.builtin.include_tasks:
+    file: hosts.yml
+    apply:
+      tags:
+        - opnsense_unbound-hosts
+  tags:
+    - opnsense_unbound-hosts
+
+# vim: ft=yaml.ansible

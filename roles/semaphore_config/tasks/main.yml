@@ -1,0 +1,40 @@
+---
+# Without 'semaphore_config_manage', a run never touches Semaphore.
+
+- name: "Bring Semaphore in line with declared projects"
+  when: semaphore_config_manage | bool
+  ansible.builtin.include_tasks:
+    file: run.yml
+    apply:
+      tags:
+        - run
+  tags:
+    - run
+
+# Reachable alone by its own tag: it authenticates and reads the projects itself.
+- name: "Add read-only members"
+  when: semaphore_config_manage | bool
+  ansible.builtin.include_tasks:
+    file: members-run.yml
+    apply:
+      tags:
+        - run
+        - semaphore_config-members
+  tags:
+    - run
+    - semaphore_config-members
+
+# Reachable alone by its own tag: it authenticates and reads the projects and users itself.
+- name: "Switch failure alerts on"
+  when: semaphore_config_manage | bool
+  ansible.builtin.include_tasks:
+    file: alerts-run.yml
+    apply:
+      tags:
+        - run
+        - semaphore_config-alerts
+  tags:
+    - run
+    - semaphore_config-alerts
+
+# vim: ft=yaml.ansible

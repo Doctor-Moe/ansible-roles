@@ -1,0 +1,36 @@
+---
+
+# Names of the web UI, first one first: the first is the certificate's common name.
+# Default: the inventory name and the extra host names, each with the domain suffix.
+truenas_certificate_names: "{{ ([inventory_hostname] + truenas_certificate_extra_hosts) | map('regex_replace', '$', '.' ~ truenas_certificate_domain) | list }}"
+# Host names besides the inventory name (relative, without the domain).
+truenas_certificate_extra_hosts: []
+# Domain suffix of the names above, without a leading dot.
+truenas_certificate_domain: ""
+
+# The certificate of the web UI in TrueNAS, and its name prefix (the
+# certificate is imported as '<name>-<YYYYMMDD>', unique per issuance).
+truenas_certificate_name: ui
+
+# Obtain a new certificate when the installed one has fewer days left.
+truenas_certificate_renew_days: 30
+
+# The FreeIPA account that creates the entries and requests the certificate,
+# and its password (the 'ipa' CLI and the collection's modules).
+truenas_certificate_ipa_principal: admin
+truenas_certificate_admin_password: "{{ ipa_admin_password | d('') }}"
+
+# The FreeIPA server the principals are created on and the certificate
+# is requested from: the first host of the 'ipaserver' group.
+truenas_certificate_ipa_host: >-
+  {{ groups['ipaserver'] | d([]) | first | d('') }}
+
+# The TrueNAS API: the server answers its WebSocket API on port 443 with
+# a self-signed certificate until this one is installed.
+truenas_certificate_api_host: "{{ ansible_host | default(inventory_hostname) }}"
+truenas_certificate_validate_certs: false
+# An API key whose account holds the certificate and general-setting roles
+# of TrueNAS (CERTIFICATE_READ/WRITE, SYSTEM_GENERAL_READ/WRITE).
+truenas_certificate_api_key: ""
+
+# vim: ft=yaml.ansible

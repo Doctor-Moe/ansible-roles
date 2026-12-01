@@ -1,0 +1,25 @@
+---
+# The connection variables are those of the role opnsense_api:
+# opnsense_api_host, _port, _key, _secret, _validate_certs and
+# opnsense_api_manage (write what is declared; off: read and report).
+
+# Certificate authorities to import: [{descr, crt}] with the certificate in
+# PEM form. An authority is identified by its description.
+opnsense_openvpn_cas: []
+
+# Static keys (tls-crypt, tls-auth): [{description, mode, key}] with mode
+# auth, crypt or crypt-v2 and the key in its text form.
+opnsense_openvpn_static_keys: []
+
+# Instances, with the field names of the web interface: [{description, vpnid, role, proto, remote, ca, tls_key, username, password, ...}].
+#   description identifies the instance; vpnid names the device (ovpnc<vpnid> for a client); ca and tls_key name an authority or key declared above.
+# A field that is not given keeps the firewall's default.
+opnsense_openvpn_instances: []
+
+# Descriptions of instances to delete from the firewall; nothing else is ever deleted.
+opnsense_openvpn_instances_absent: []
+
+# Names of gateways to delete along with a retired instance (tasks_from: retire); nothing else is ever deleted.
+opnsense_openvpn_gateways_absent: []
+
+# vim: ft=yaml.ansible

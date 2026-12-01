@@ -1,0 +1,21 @@
+---
+galaxy_info:
+  author: maintainers
+  description: >-
+    Declares the settings and the advertised routes of the Tailscale plugin
+    of an OPNsense firewall through its REST API.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - trixie
+  galaxy_tags:
+    - opnsense
+    - tailscale
+    - vpn
+
+dependencies:
+  - role: opnsense_api
+
+# vim: ft=yaml.ansible

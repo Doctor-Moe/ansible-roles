@@ -1,0 +1,32 @@
+---
+# The connection variables are those of the role opnsense_api:
+# opnsense_api_host, _port, _key, _secret, _validate_certs and
+# opnsense_api_manage (write what is declared; off: read and report).
+
+# Settings, nested like the settings of the service, the fields being those
+# of the web interface: {general: {enabled: true, port: 53},
+# advanced: {cachemaxttl: 86400, prefetch: true}}. Empty: untouched.
+opnsense_unbound_settings: {}
+
+# Settings of the Dnsmasq service, nested like its settings: {enable: false}. Dnsmasq answers DNS on its own port and, once ranges
+# exist, serves DHCP: where Unbound and Kea do both, it is kept off. Empty: untouched.
+opnsense_unbound_dnsmasq_settings: {}
+
+# Access lists: [{name, action, networks: [], description}] with action
+# allow, deny, refuse, allow_snoop, deny_non_local or refuse_non_local.
+opnsense_unbound_acls: []
+
+# DNS block lists: [{name, types, source_nets, lists, allowlists, blocklists, wildcards, address, nxdomain, cache_ttl}].
+# 'types' are predefined list codes; empty 'source_nets' means every client; 'lists' are extra URLs.
+opnsense_unbound_dnsbl: []
+
+# Host overrides: [{host, domain, addresses: [], description}]. One object
+# is written per address (A or AAAA by its family). Aliases of a host are
+# not handled.
+opnsense_unbound_host_overrides: []
+
+# Query forwarding: [{name, addresses, port, first, tcp, verify}]; '.' matches every name.
+# 'first' resolves when the servers fail; 'verify' names the TLS certificate and makes the entry a TLS forward.
+opnsense_unbound_forwards: []
+
+# vim: ft=yaml.ansible

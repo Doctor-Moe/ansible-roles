@@ -1,0 +1,42 @@
+---
+# Input: ascender_admin_account (a username). A user who has not signed in yet does not exist and is not created
+# (the sign-in creates it); the next run raises the flag. The flag is only raised, never lowered.
+
+- name: "Look up user {{ ascender_admin_account }}"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/users/?{{ {'username': ascender_admin_account} | urlencode }}"
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    return_content: true
+  register: _admin_user
+  check_mode: false
+  changed_when: false
+  no_log: true
+
+- name: "Say that {{ ascender_admin_account }} has not signed in yet"
+  ansible.builtin.debug:
+    msg: "User {{ ascender_admin_account }} does not exist yet; it becomes a system administrator at the first run after its first sign-in."
+  when: _admin_user.json.count | int == 0
+
+- name: "Make {{ ascender_admin_account }} a system administrator"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/users/{{ _admin_user.json.results[0].id }}/"
+    method: PATCH
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    body_format: json
+    body: {is_superuser: true}
+    status_code: 200
+  changed_when: true
+  no_log: true
+  when:
+    - _admin_user.json.count | int == 1
+    - not _admin_user.json.results[0].is_superuser
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,95 @@
+---
+# Every change is a job of the middleware; SMB is left out (smb_domain null).
+- name: "Assert settings"
+  ansible.builtin.assert:
+    that:
+      - truenas_ipa_service in ['IPA', 'LDAP']
+      - truenas_ipa_domain | length > 0
+      - truenas_ipa_api_key | length > 0
+      - truenas_ipa_service != 'IPA' or truenas_ipa_target_server | length > 0
+      - truenas_ipa_service != 'IPA' or truenas_ipa_hostname | length <= 15
+      - truenas_ipa_service != 'LDAP' or truenas_ipa_ldap_urls | length > 0
+      - truenas_ipa_service != 'LDAP' or truenas_ipa_ldap_bind_dn | length > 0
+      - truenas_ipa_service != 'LDAP' or truenas_ipa_ldap_bind_password | length > 0
+      - truenas_ipa_ldap_ca_name is match('^[A-Za-z0-9_-]+$')
+    fail_msg: >-
+      Needs the service (IPA or LDAP), the IPA domain and an API key. IPA also
+      needs a target server and a hostname of 15 characters at most; LDAP
+      needs server URLs, a bind DN and its password. TrueNAS names a
+      certificate with letters, digits, dash and underscore only.
+    quiet: true
+
+- name: "Read the directory service of the server"
+  delegate_to: localhost
+  check_mode: false
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_ipa_api_host }}"
+    api_key: "{{ truenas_ipa_api_key }}"
+    validate_certs: "{{ truenas_ipa_validate_certs }}"
+    method: directoryservices.config
+  register: _truenas_ipa_config
+
+- name: "Say what is found"
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'configured as ' ~ _truenas_ipa_config.result.service_type
+      if _truenas_ipa_config.result.service_type is not none
+      else 'no directory service' }}, wanted {{ truenas_ipa_service }}{{
+      '' if truenas_ipa_manage | bool
+      else '; nothing is changed without truenas_ipa_manage' }}
+
+- name: "Configure the IPA service"
+  when: truenas_ipa_service == 'IPA'
+  ansible.builtin.include_tasks:
+    file: ipa.yml
+    apply:
+      tags:
+        - ipa
+  tags:
+    - ipa
+
+- name: "Configure the LDAP service"
+  when: truenas_ipa_service == 'LDAP'
+  ansible.builtin.include_tasks:
+    file: ldap.yml
+    apply:
+      tags:
+        - truenas_ipa-ldap
+  tags:
+    - truenas_ipa-ldap
+
+# At most truenas_ipa_wait seconds, polled every 5 s.
+- name: "Wait for the service to be healthy"
+  when:
+    - truenas_ipa_manage | bool
+    - not ansible_check_mode
+  delegate_to: localhost
+  check_mode: false
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_ipa_api_host }}"
+    api_key: "{{ truenas_ipa_api_key }}"
+    validate_certs: "{{ truenas_ipa_validate_certs }}"
+    method: directoryservices.status
+  register: _truenas_ipa_status
+  until: _truenas_ipa_status.result.status | d('') == 'HEALTHY'
+  retries: "{{ (truenas_ipa_wait | int / 5) | int }}"
+  delay: 5
+  failed_when: false
+
+- name: "Assert the service is healthy"
+  when:
+    - truenas_ipa_manage | bool
+    - not ansible_check_mode
+  ansible.builtin.assert:
+    that:
+      - _truenas_ipa_status.result.status | d('') == 'HEALTHY'
+      - _truenas_ipa_status.result.type | d('') == truenas_ipa_service
+    fail_msg: >-
+      The directory service is {{ _truenas_ipa_status.result.status | d('unknown') }}
+      ({{ _truenas_ipa_status.result.type | d('none') }}):
+      {{ _truenas_ipa_status.result.status_msg | d('') }}
+    quiet: true
+
+# vim: ft=yaml.ansible

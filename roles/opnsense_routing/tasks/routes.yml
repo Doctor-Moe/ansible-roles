@@ -1,0 +1,31 @@
+---
+- name: Write static routes
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - routing
+  tags:
+    - routing
+  vars:
+    opnsense_api_module: routes/routes
+    opnsense_api_root: route
+    opnsense_api_actions:
+      search: searchroute
+      get: getroute
+      add: addroute
+      set: setroute
+    opnsense_api_match: [network]
+    opnsense_api_label: network
+    opnsense_api_apply: routes/routes/reconfigure
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for r in opnsense_routing_routes -%}
+      {%-   set _ = out.append({
+              'enabled': r.enabled | d(true), 'network': r.network,
+              'gateway': r.gateway, 'descr': r.descr | d('')}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,72 @@
+---
+- name: Build declared backends
+  ansible.builtin.set_fact:
+    _oh_backends: >-
+      {%- set out = [] -%}
+      {%- for s in opnsense_haproxy_services -%}
+      {%-   for f in opnsense_haproxy_families
+              if f == 4 or s.vip6 is defined -%}
+      {%-     set sfx = '' if f == 4 else '-ipv6' -%}
+      {%-     set linked = [] -%}
+      {%-     for m in s.members if m['addr' ~ f] is defined -%}
+      {%-       set _ = linked.append(
+                  _oh_server_uuid.get(s.name ~ '-' ~ m.name ~ sfx, '')) -%}
+      {%-     endfor -%}
+      {%-     set _ = out.append({
+                'enabled': true,
+                'name': s.name ~ '-backend' ~ sfx,
+                'description': s.name,
+                'mode': 'tcp',
+                'tuning_timeoutServer': s.idle_timeout | d(opnsense_haproxy_idle_timeout),
+                'algorithm': s.balance | d('roundrobin'),
+                'linkedServers': linked,
+                'healthCheckEnabled': s.health is defined,
+                'healthCheck': _oh_check_uuid.get(s.name ~ '-check', '')}) -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Write backends
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - haproxy
+  tags:
+    - haproxy
+  vars:
+    opnsense_api_module: haproxy/settings
+    opnsense_api_root: backend
+    opnsense_api_actions:
+      search: searchBackends
+      get: getBackend
+      add: addBackend
+      set: setBackend
+    opnsense_api_match: [name]
+    opnsense_api_label: name
+    opnsense_api_wanted: "{{ _oh_backends }}"
+
+- name: Read backends
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: uuids
+    apply:
+      tags:
+        - haproxy
+  tags:
+    - haproxy
+  vars:
+    opnsense_api_module: haproxy/settings
+    opnsense_api_root: backend
+    opnsense_api_actions:
+      search: searchBackends
+      get: getBackend
+      add: addBackend
+      set: setBackend
+
+- name: Keep backend uuids
+  ansible.builtin.set_fact:
+    _oh_backend_uuid: "{{ opnsense_api_uuids }}"
+
+# vim: ft=yaml.ansible

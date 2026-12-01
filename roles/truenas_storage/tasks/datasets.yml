@@ -1,0 +1,38 @@
+---
+- name: "Read declared datasets"
+  delegate_to: localhost
+  check_mode: false
+  truenas_api:
+    method: pool.dataset.query
+    params: [[["id", "in", "{{ truenas_storage_datasets | map(attribute='name') | list }}"]], {select: [id, reservation]}]
+  register: _truenas_storage_dataset_read
+
+- name: "Note datasets that exist"
+  ansible.builtin.set_fact:
+    _truenas_storage_dataset_have: >-
+      {{ dict(_truenas_storage_dataset_read.result | map(attribute='id')
+      | zip(_truenas_storage_dataset_read.result | map(attribute='reservation.parsed'))) }}
+
+- name: "Create missing datasets"
+  delegate_to: localhost
+  truenas_api:
+    method: pool.dataset.create
+    params:
+      - name: "{{ item.name }}"
+        type: FILESYSTEM
+        reservation: "{{ item.reservation | human_to_bytes }}"
+        comments: "{{ item.comment | default('') }}"
+  loop: "{{ truenas_storage_datasets | rejectattr('name', 'in', _truenas_storage_dataset_have.keys()) | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# A reservation guarantees the space to the datasets of one consumer, the zvols below it included.
+- name: "Set the reservation of datasets that exist"
+  delegate_to: localhost
+  truenas_api:
+    method: pool.dataset.update
+    params: ["{{ item.name }}", {reservation: "{{ item.reservation | human_to_bytes }}"}]
+  when: item.name in _truenas_storage_dataset_have and (_truenas_storage_dataset_have[item.name] | int) != (item.reservation | human_to_bytes)
+  loop: "{{ truenas_storage_datasets }}"
+  loop_control:
+    label: "{{ item.name }}"

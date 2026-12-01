@@ -1,0 +1,73 @@
+---
+# Workflows of the project: each one a chain of task templates, created
+# when missing and rebuilt when its steps differ from the declaration.
+
+- name: "Read workflows"
+  check_mode: false
+  when: semaphore_config_pid | int > 0
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/workflows"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_wf_raw
+
+- name: "Index workflows"
+  ansible.builtin.set_fact:
+    semaphore_config_wf_live: >-
+      {{ semaphore_config_wf_raw.json | default([]) | semaphore_by_name }}
+    semaphore_config_plan: []
+
+- name: "Compare workflows"
+  vars:
+    live: "{{ semaphore_config_wf_live[item.name] | default({}) }}"
+    step_ids: >-
+      {{ item.steps | semaphore_ids(semaphore_config_tpls_live) }}
+    differs: >-
+      {{ ([] if live | length == 0 or step_ids | length != item.steps | length
+      or live | semaphore_workflow_chain == step_ids else ['steps'])
+      + ([] if live | length == 0
+      or live.description | default('') == item.description | default('')
+      else ['description']) }}
+    op: >-
+      {{ 'create' if item.name not in semaphore_config_wf_live
+      else ('update' if differs | length > 0 else 'none') }}
+  when: op != 'none'
+  ansible.builtin.set_fact:
+    semaphore_config_plan: >-
+      {{ semaphore_config_plan + [{
+      'op': op, 'item': item,
+      'line': 'workflow ' ~ item.name ~ ': ' ~ op
+      ~ (' (' ~ differs | join(', ') ~ ')' if op == 'update' else '')}] }}
+  loop: "{{ semaphore_config_project.workflows | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Show what will change in workflows"
+  ansible.builtin.debug:
+    msg: >-
+      {{ semaphore_config_plan | map(attribute='line') | list
+      or ['nothing to change'] }}
+
+- name: "Create or update workflows"
+  vars:
+    live: "{{ semaphore_config_wf_live[item.item.name] | default({}) }}"
+    step_ids: >-
+      {{ item.item.steps | semaphore_ids(semaphore_config_tpls_live) }}
+  ansible.builtin.uri:
+    url: >-
+      {{ semaphore_config_api }}/workflows{{
+      '/' ~ live.id if item.op == 'update' else '' }}
+    method: "{{ 'PUT' if item.op == 'update' else 'POST' }}"
+    headers: "{{ semaphore_config_headers }}"
+    body_format: json
+    body: >-
+      {{ item.item | semaphore_workflow_body(
+      semaphore_config_pid | int, step_ids, live.id | default(none)) }}
+    status_code: [201, 204]
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  changed_when: true
+  loop: "{{ semaphore_config_plan }}"
+  loop_control:
+    label: "{{ item.line }}"
+
+# vim: ft=yaml.ansible

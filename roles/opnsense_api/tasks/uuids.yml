@@ -1,0 +1,29 @@
+---
+# Sets opnsense_api_uuids: the uuid of each object, keyed by one field (opnsense_api_uuid_key, name by default).
+# opnsense_api_uuid_field names the field mapped when objects are linked by another field, such as refid.
+- name: Read objects
+  ansible.builtin.include_tasks:
+    file: grid.yml
+    apply:
+      tags:
+        - grid
+  tags:
+    - grid
+  vars:
+    opnsense_api_manage: false
+    opnsense_api_match: ["{{ opnsense_api_uuid_key | d('name') }}"]
+    opnsense_api_wanted: []
+
+- name: Map objects to their uuid
+  ansible.builtin.set_fact:
+    opnsense_api_uuids: >-
+      {%- set out = {} -%}
+      {%- for o in opnsense_api_found -%}
+      {%-   set _ = out.update({
+              o.flat[opnsense_api_uuid_key | d('name')]:
+              o.flat[opnsense_api_uuid_field] if opnsense_api_uuid_field | d('')
+              else o.uuid}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# vim: ft=yaml.ansible

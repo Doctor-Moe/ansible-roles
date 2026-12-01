@@ -1,0 +1,137 @@
+---
+# One declared project is one organization with its credentials, repositories, inventories and templates.
+
+- name: "Create the organization {{ ascender_project.name }}"
+  ansible.builtin.include_tasks:
+    file: upsert.yml
+    apply:
+      tags:
+        - upsert
+  tags:
+    - upsert
+  vars:
+    _ep: organizations
+    _name: "{{ ascender_project.name }}"
+    _lookup: {name: "{{ ascender_project.name }}"}
+    _body: {name: "{{ ascender_project.name }}", description: "{{ ascender_project.description | default('') }}"}
+
+- name: "Read built-in credential types"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/credential_types/?{{ {'name__in': 'Source Control,Machine'} | urlencode }}"
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    return_content: true
+  register: _builtin_types
+  check_mode: false
+  changed_when: false
+  no_log: true
+
+- name: "Hold built-in credential type identifiers"
+  ansible.builtin.set_fact:
+    _type_ids: "{{ dict(_builtin_types.json.results | map(attribute='name') | zip(_builtin_types.json.results | map(attribute='id'))) }}"
+
+- name: "Create key credentials of {{ ascender_project.name }}"
+  ansible.builtin.include_tasks:
+    file: upsert.yml
+    apply:
+      tags:
+        - upsert
+  tags:
+    - upsert
+  vars:
+    _ep: credentials
+    _name: "{{ ascender_project.name }}/{{ item.name }}"
+    _lookup: {name: "{{ item.name }}", organization: "{{ ascender_config_ids['organizations/' ~ ascender_project.name] }}"}
+    _write_only: "{{ [] if ascender_config_rotate | bool else ['inputs'] }}"
+    _secret: true
+    _body:
+      credential_type: "{{ _type_ids['Source Control' if item.kind == 'scm' else 'Machine'] }}"
+      description: "{{ item.description | default('') }}"
+      inputs: >-
+        {{ {'ssh_key_data': item.private_key}
+           | combine({'ssh_key_unlock': item.passphrase} if item.passphrase | default('') | length > 0 else {})
+           | combine({'username': item.username} if item.username | default('') | length > 0 else {}) }}
+  loop: "{{ ascender_project.credentials | default([]) | selectattr('private_key', 'defined') | rejectattr('private_key', 'eq', '') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Create environment credential types of {{ ascender_project.name }}"
+  ansible.builtin.include_tasks:
+    file: upsert.yml
+    apply:
+      tags:
+        - upsert
+  tags:
+    - upsert
+  vars:
+    _ep: credential_types
+    _name: "{{ ascender_project.name }}/{{ item.name }}"
+    _lookup: {name: "{{ ascender_project.name }} / {{ item.name }}"}
+    _body: "{{ {'kind': 'cloud', 'description': 'Variables of a declared environment'} | combine(item | ascender_env_type) }}"
+  loop: "{{ ascender_project.environments | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Create environment credentials of {{ ascender_project.name }}"
+  ansible.builtin.include_tasks:
+    file: upsert.yml
+    apply:
+      tags:
+        - upsert
+  tags:
+    - upsert
+  vars:
+    _ep: credentials
+    _name: "{{ ascender_project.name }}/env/{{ item.name }}"
+    _lookup: {name: "{{ item.name }}", organization: "{{ ascender_config_ids['organizations/' ~ ascender_project.name] }}"}
+    _write_only: "{{ [] if ascender_config_rotate | bool else ['inputs'] }}"
+    _secret: true
+    _body:
+      credential_type: "{{ ascender_config_ids['credential_types/' ~ ascender_project.name ~ '/' ~ item.name] }}"
+      inputs: "{{ item | ascender_env_inputs }}"
+  loop: "{{ ascender_project.environments | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Create repositories of {{ ascender_project.name }}"
+  ansible.builtin.include_tasks:
+    file: repository.yml
+    apply:
+      tags:
+        - repository
+  tags:
+    - repository
+  loop: "{{ ascender_project.repositories | default([]) }}"
+  loop_control:
+    loop_var: ascender_repository
+    label: "{{ ascender_repository.name }}"
+
+- name: "Create inventories of {{ ascender_project.name }}"
+  ansible.builtin.include_tasks:
+    file: inventory.yml
+    apply:
+      tags:
+        - inventory
+  tags:
+    - inventory
+  loop: "{{ ascender_project.inventories | default([]) }}"
+  loop_control:
+    loop_var: ascender_inventory
+    label: "{{ ascender_inventory.name }}"
+
+- name: "Create templates of {{ ascender_project.name }}"
+  ansible.builtin.include_tasks:
+    file: template.yml
+    apply:
+      tags:
+        - template
+  tags:
+    - template
+  loop: "{{ ascender_project.templates | default([]) }}"
+  loop_control:
+    loop_var: ascender_template
+    label: "{{ ascender_template.name }}"
+

@@ -1,0 +1,8 @@
+---
+# Run against the firewall itself (no Python there, so the installer goes through the script module).
+- name: Install the Kea HA check
+  ansible.builtin.script: install-kea-ha-check.sh
+  register: opnsense_monit_kea_ha_installed
+  changed_when: "'CHANGED' in opnsense_monit_kea_ha_installed.stdout"
+
+# vim: ft=yaml.ansible

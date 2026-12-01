@@ -1,0 +1,42 @@
+---
+# Sets the nameservers of the server (its three slots) from truenas_storage_nameservers, in that order; an empty list leaves
+# them alone. A slot beyond the list is cleared, so a stale address cannot stay in the third one.
+- name: "Set nameservers"
+  when: truenas_storage_nameservers | length > 0
+  module_defaults:
+    truenas_api:
+      host: "{{ truenas_storage_api_host }}"
+      api_key: "{{ truenas_storage_api_key }}"
+      validate_certs: "{{ truenas_storage_validate_certs }}"
+  block:
+    - name: "Read the network configuration"
+      delegate_to: localhost
+      check_mode: false
+      no_log: true
+      truenas_api:
+        method: network.configuration.config
+      register: _tn_netconfig
+
+    - name: "Work out nameservers"
+      ansible.builtin.set_fact:
+        _tn_dns_want: >-
+          {{ {'nameserver1': truenas_storage_nameservers[0] | d(''),
+              'nameserver2': truenas_storage_nameservers[1] | d(''),
+              'nameserver3': truenas_storage_nameservers[2] | d('')} }}
+        _tn_dns_now: >-
+          {{ {'nameserver1': _tn_netconfig.result.nameserver1 | d(''),
+              'nameserver2': _tn_netconfig.result.nameserver2 | d(''),
+              'nameserver3': _tn_netconfig.result.nameserver3 | d('')} }}
+
+    - name: "Show what changes"
+      ansible.builtin.debug:
+        msg: "{{ _tn_dns_now.values() | select | join(' ') }} -> {{ _tn_dns_want.values() | select | join(' ') }}"
+
+    - name: "Change the nameservers"
+      when: _tn_dns_want != _tn_dns_now
+      delegate_to: localhost
+      no_log: true
+      truenas_api:
+        method: network.configuration.update
+        params: ["{{ _tn_dns_want }}"]
+        write: true

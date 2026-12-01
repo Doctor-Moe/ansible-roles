@@ -1,0 +1,24 @@
+---
+# Run against the firewall itself (no Python there, so the installer goes through the script module).
+- name: Check VPN server watch names
+  ansible.builtin.assert:
+    that:
+      - item.name is match('^[A-Za-z0-9_]+$')
+      - item.interface is match('^[A-Za-z0-9_]+$')
+    quiet: true
+  loop: "{{ opnsense_monit_server_checks }}"
+  loop_control:
+    label: "{{ item.name | d('') }}"
+  delegate_to: localhost
+
+- name: Install VPN server watches
+  ansible.builtin.script: >-
+    install-server-watch.sh {{ item.name }} {{ item.interface }} {{ opnsense_monit_mailserver }} {{ opnsense_monit_mailserver_port }}
+    {{ opnsense_monit_alert_from }} {{ opnsense_monit_alert_to }} {{ item.interval | d(2) }}
+  loop: "{{ opnsense_monit_server_checks }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: opnsense_monit_server_installed
+  changed_when: "'CHANGED' in opnsense_monit_server_installed.stdout"
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,118 @@
+---
+# tasks file for freeipa_config
+# Runs on one FreeIPA server: the directory replicates to the others.
+
+- name: "Assert the FreeIPA admin password is set"
+  tags: always
+  ansible.builtin.assert:
+    that:
+      - freeipa_config_admin_password | d('') | length > 0
+    fail_msg: >-
+      'freeipa_config_admin_password' must be set (see README,
+      "Role Variables").
+  no_log: true
+
+# Disabling 'allow_all' with no replacement rule locks every IPA user out.
+- name: "Assert disabling allow_all leaves other HBAC rules in place"
+  when: freeipa_config_hbac_disable_allow_all | bool
+  tags: always
+  ansible.builtin.assert:
+    that:
+      - freeipa_config_hbac_rules | length > 0
+    fail_msg: >-
+      'freeipa_config_hbac_disable_allow_all' needs at least one rule in
+      'freeipa_config_hbac_rules'.
+
+# A name declared both present and absent is a mistake, and the built-in objects are never deleted.
+- name: "Assert the deletion lists are consistent"
+  tags: always
+  ansible.builtin.assert:
+    that:
+      - (freeipa_config_users_absent | map('lower') | list
+        | intersect(freeipa_config_users | map(attribute='name') | map('lower') | list)) | length == 0
+      - (freeipa_config_groups_absent | map('lower') | list
+        | intersect(freeipa_config_groups | map(attribute='name') | map('lower') | list)) | length == 0
+      - ((freeipa_config_users_absent + freeipa_config_groups_absent) | map('lower') | list
+        | intersect(freeipa_config_protected_names | map('lower') | list)) | length == 0
+    fail_msg: >-
+      A name of 'freeipa_config_users_absent' or 'freeipa_config_groups_absent' is also declared present,
+      or is a built-in object ({{ freeipa_config_protected_names | join(', ') }}).
+
+- name: "Assert the Directory Manager password is set for system accounts"
+  when: freeipa_config_sysaccounts | length > 0
+  tags: always
+  ansible.builtin.assert:
+    that:
+      - freeipa_config_dm_password | d('') | length > 0
+    fail_msg: >-
+      'freeipa_config_dm_password' must be set to manage
+      'freeipa_config_sysaccounts' (see README, "Role Variables").
+  no_log: true
+
+- name: "Declare the global configuration"
+  tags:
+    - freeipa-config
+    - config
+  ansible.builtin.import_tasks: config.yml
+
+- name: "Declare ID ranges"
+  tags:
+    - freeipa-config
+    - idranges
+  ansible.builtin.import_tasks: idranges.yml
+
+# Groups exist before the HBAC rules and members that name them.
+- name: "Declare groups"
+  tags:
+    - freeipa-config
+    - groups
+  ansible.builtin.import_tasks: groups.yml
+
+- name: "Declare HBAC rules"
+  tags:
+    - freeipa-config
+    - hbac
+  ansible.builtin.import_tasks: hbac.yml
+
+- name: "Declare users"
+  tags:
+    - freeipa-config
+    - users
+  ansible.builtin.import_tasks: users.yml
+
+- name: "Declare Samba attributes"
+  tags:
+    - freeipa-config
+    - samba
+    - users
+  ansible.builtin.import_tasks: samba.yml
+
+# Members are added once both the users and the groups exist.
+- name: "Declare group members"
+  tags:
+    - freeipa-config
+    - groups
+    - users
+    - pwpolicies
+  ansible.builtin.import_tasks: members.yml
+
+- name: "Declare the LDAP system accounts"
+  tags:
+    - freeipa-config
+    - sysaccounts
+  ansible.builtin.import_tasks: sysaccounts.yml
+
+# Policies follow the group members; deletions come last.
+- name: "Declare password policies"
+  tags:
+    - freeipa-config
+    - pwpolicies
+  ansible.builtin.import_tasks: pwpolicies.yml
+
+- name: "Remove what is declared absent"
+  tags:
+    - freeipa-config
+    - absent
+  ansible.builtin.import_tasks: absent.yml
+
+# vim: ft=yaml.ansible

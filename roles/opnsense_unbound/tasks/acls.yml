@@ -1,0 +1,33 @@
+---
+- name: Write access lists
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - unbound
+  tags:
+    - unbound
+  vars:
+    opnsense_api_module: unbound/settings
+    opnsense_api_root: acl
+    opnsense_api_actions:
+      search: searchAcl
+      get: getAcl
+      add: addAcl
+      set: setAcl
+    opnsense_api_match: [name]
+    opnsense_api_label: name
+    opnsense_api_apply: unbound/service/reconfigure
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for a in opnsense_unbound_acls -%}
+      {%-   set _ = out.append({
+              'enabled': a.enabled | d(true), 'name': a.name,
+              'action': a.action,
+              'networks': a.networks,
+              'description': a.description | d('')}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# vim: ft=yaml.ansible

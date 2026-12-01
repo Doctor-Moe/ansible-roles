@@ -1,0 +1,26 @@
+---
+# The initial password is the entry's 'password', else from freeipa_config_user_passwords.
+# It is not expired at creation, so the password policy applies from then on.
+- name: "Ensure users"
+  freeipa.ansible_freeipa.ipauser:
+    ipaadmin_principal: "{{ freeipa_config_admin_principal }}"
+    ipaadmin_password: "{{ freeipa_config_admin_password }}"
+    name: "{{ item.name }}"
+    first: "{{ item.first | d(omit) }}"
+    last: "{{ item.last | d(omit) }}"
+    email: "{{ item.email | d(omit) }}"
+    uid: "{{ item.uid | d(omit) }}"
+    gid: "{{ item.gid | d(omit) }}"
+    noprivate: "{{ item.noprivate | d(omit) }}"
+    shell: "{{ item.shell | d(omit) }}"
+    sshpubkey: "{{ item.sshpubkey | d(omit) }}"
+    password: >-
+      {{ item.password
+      | d(freeipa_config_user_passwords[item.name] | d(omit)) }}
+    update_password: "{{ item.update_password | d('on_create') }}"
+  no_log: true
+  loop: "{{ freeipa_config_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# vim: ft=yaml.ansible

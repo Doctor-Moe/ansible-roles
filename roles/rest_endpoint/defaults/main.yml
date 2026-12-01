@@ -1,0 +1,10 @@
+---
+# Local port of the pfSense tunnel (macOS control node only); 8443 stays free for a browser tunnel.
+rest_endpoint_pfsense_tunnel_port: 8445
+# Local port of the OPNsense tunnel (macOS control node only).
+rest_endpoint_opnsense_tunnel_port: 8444
+# Account the tunnels log in with, on the firewall.
+rest_endpoint_pfsense_ssh_user: "{{ pf.rest_ssh_user | d('root') }}"
+rest_endpoint_opnsense_ssh_user: "{{ opnsense_rest_ssh_user | d('root') }}"
+# Wall-clock bound of the tunnel setup, in seconds.
+rest_endpoint_timeout: 20

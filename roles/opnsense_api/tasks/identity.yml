@@ -1,0 +1,41 @@
+---
+# Two hosts can share an address on different networks, so the answer must say who it comes from.
+# One of opnsense_api_identity_addresses has to be held by the firewall that answers.
+- name: Prove which firewall answers
+  tags: always
+  when: opnsense_api_identity_addresses | length > 0
+  module_defaults:
+    opnsense_uri:
+      headers:
+        Authorization: "Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}"
+      validate_certs: "{{ opnsense_api_validate_certs }}"
+      timeout: 30
+  block:
+    - name: Read interface addresses
+      tags: always
+      opnsense_uri:
+        url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/interfaces/overview/interfacesInfo"
+        return_content: true
+      check_mode: false
+      no_log: true
+      register: _oa_ifaces
+
+    # 'rows' holds one record per interface; 'ipv4' lists its addresses as {ipaddr: 'a.b.c.d/n', ...}.
+    - name: Collect IPv4 addresses
+      tags: always
+      ansible.builtin.set_fact:
+        _oa_addresses: >-
+          {{ _oa_ifaces.json.rows | d([]) | map(attribute='ipv4', default=[]) | flatten
+          | map(attribute='ipaddr', default='') | map('regex_replace', '/.*$', '') | select | list }}
+
+    - name: Refuse an answer from another firewall
+      tags: always
+      ansible.builtin.assert:
+        that:
+          - (opnsense_api_identity_addresses | intersect(_oa_addresses)) | length > 0
+        fail_msg: >-
+          The API at {{ opnsense_api_host }}:{{ opnsense_api_port }} holds none of
+          {{ opnsense_api_identity_addresses }}: another firewall answers. It holds {{ _oa_addresses }}.
+        quiet: true
+
+# vim: ft=yaml.ansible

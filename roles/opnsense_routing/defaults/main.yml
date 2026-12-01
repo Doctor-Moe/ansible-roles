@@ -1,0 +1,24 @@
+---
+# The connection variables are those of the role opnsense_api:
+# opnsense_api_host, _port, _key, _secret, _validate_certs and
+# opnsense_api_manage (write what is declared; off: read and report).
+
+# Gateways: [{name, interface, ipprotocol, address, monitor, default, weight, priority, descr}].
+#   address empty for a DHCP interface; monitor: the address pinged (empty: the gateway, false: none).
+#   default: true makes it the default gateway of its family.
+opnsense_routing_gateways: []
+
+# The call that applies a change of gateways. It restarts the gateway monitors and reloads the filter, which can leave rules written
+# as disabled. Set it empty for a change with no effect at run time (nosync): the configuration is written and nothing is applied.
+opnsense_routing_gateway_apply: routing/settings/reconfigure
+
+# Static routes: [{network, gateway, descr}] with network in CIDR form and
+# gateway the name of a gateway above or already on the firewall.
+opnsense_routing_routes: []
+
+# Router advertisements: [{interface, mode, dns, nat64prefix, enabled}]; interface is the description of an assigned interface.
+#   mode: router, unmanaged, managed (default), assist or stateless. dns: advertise the firewall as resolver (default false).
+#   nat64prefix: the NAT64 prefix to advertise, empty for none.
+opnsense_routing_advertisements: []
+
+# vim: ft=yaml.ansible

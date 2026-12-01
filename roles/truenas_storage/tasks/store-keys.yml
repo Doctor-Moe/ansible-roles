@@ -1,0 +1,20 @@
+---
+# Writes each new key into the secrets file on the stdin of 'sops set', so the value never reaches a command line.
+- name: "Write each new API key to the secrets file"
+  when: not ansible_check_mode
+  delegate_to: localhost
+  ansible.builtin.command:
+    argv:
+      - sops
+      - set
+      - --value-stdin
+      - "{{ truenas_storage_secrets_file }}"
+      - '["{{ item.host }}{{ truenas_storage_secret_suffix }}"]'
+    stdin: "{{ item.key | to_json }}"
+  changed_when: true
+  no_log: true
+  loop: "{{ truenas_storage_created_keys | default([]) }}"
+  loop_control:
+    label: "{{ item.host }}"
+
+# vim: ft=yaml.ansible

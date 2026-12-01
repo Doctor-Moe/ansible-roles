@@ -1,0 +1,274 @@
+---
+- name: Check the REST API endpoint is given
+  ansible.builtin.include_role:
+    name: opnsense_api
+    apply:
+      tags:
+        - monit
+  tags:
+    - monit
+
+# The daemon is enabled last, so that it starts with the whole configuration and
+# does not alert on tests that do not exist yet.
+- name: Write tests
+  when: opnsense_monit_tests | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - monit
+  tags:
+    - monit
+  vars:
+    opnsense_api_module: monit/settings
+    opnsense_api_root: test
+    opnsense_api_actions:
+      search: searchTest
+      get: getTest
+      add: addTest
+      set: setTest
+    opnsense_api_match: [name]
+    opnsense_api_label: name
+    opnsense_api_apply: monit/service/reconfigure
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for t in opnsense_monit_tests -%}
+      {%-   set _ = out.append({
+              'name': t.name, 'type': t.type | d('Custom'),
+              'condition': t.condition, 'action': t.action | d('alert')}) -%}
+      {%- endfor -%}
+      {{ out }}
+- name: Read the uuid of each test
+  when: opnsense_monit_services | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: uuids
+    apply:
+      tags:
+        - monit
+  tags:
+    - monit
+  vars:
+    opnsense_api_module: monit/settings
+    opnsense_api_root: test
+    opnsense_api_actions:
+      search: searchTest
+      get: getTest
+    opnsense_api_match: [name]
+
+- name: Keep test uuids
+  when: opnsense_monit_services | length > 0
+  ansible.builtin.set_fact:
+    _opnsense_monit_test_uuids: "{{ opnsense_api_uuids }}"
+
+- name: Write services
+  when: opnsense_monit_services | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - monit
+  tags:
+    - monit
+  vars:
+    opnsense_api_module: monit/settings
+    opnsense_api_root: service
+    opnsense_api_actions:
+      search: searchService
+      get: getService
+      add: addService
+      set: setService
+    opnsense_api_match: [name]
+    opnsense_api_label: name
+    opnsense_api_apply: monit/service/reconfigure
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for s in opnsense_monit_services -%}
+      {%-   set o = {'enabled': '1', 'name': s.name, 'type': s.type} -%}
+      {%-   for k in ['description', 'pidfile', 'match', 'path', 'address', 'interface', 'start', 'stop', 'polltime'] -%}
+      {%-     if s[k] is defined -%}{%- set _ = o.update({k: s[k]}) -%}{%- endif -%}
+      {%-   endfor -%}
+      {%-   set ids = [] -%}
+      {%-   for t in s.tests | d([]) -%}
+      {%-     if t in _opnsense_monit_test_uuids -%}{%- set _ = ids.append(_opnsense_monit_test_uuids[t]) -%}{%- endif -%}
+      {%-   endfor -%}
+      {%-   set _ = o.update({'tests': ids | join(',')}) -%}
+      {%-   set _ = out.append(o) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# Monit names the sending host in a mail after its system check, so a second system check hides the host name.
+- name: Read services to retire
+  when: opnsense_monit_services_absent | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - monit
+  tags:
+    - monit
+  vars:
+    opnsense_api_manage: false
+    opnsense_api_module: monit/settings
+    opnsense_api_root: service
+    opnsense_api_actions: {search: searchService, get: getService, add: addService, set: setService}
+    opnsense_api_match: [name]
+    opnsense_api_label: name
+    opnsense_api_wanted: []
+
+- name: Report services to retire
+  when: opnsense_monit_services_absent | length > 0
+  tags:
+    - monit
+  ansible.builtin.debug:
+    msg: "to delete: {{ opnsense_api_found | selectattr('flat.name', 'in', opnsense_monit_services_absent) | map(attribute='flat.name') | list }}"
+
+- name: Delete retired services
+  when:
+    - opnsense_monit_services_absent | length > 0
+    - opnsense_api_manage | bool
+  tags:
+    - monit
+  delegate_to: localhost
+  changed_when: true
+  opnsense_uri:
+    url: >-
+      https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/monit/settings/delService/{{ item.uuid }}
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    timeout: 30
+  loop: "{{ opnsense_api_found | selectattr('flat.name', 'in', opnsense_monit_services_absent) | list }}"
+  loop_control:
+    label: "{{ item.flat.name }}"
+  register: _opnsense_monit_retired
+
+# A node that receives the saved configuration by synchronisation does not reload its running Monit: a deletion made on its peer leaves the old check running there.
+- name: Reload Monit after a deletion
+  when: _opnsense_monit_retired is changed or opnsense_monit_reload | bool
+  tags:
+    - monit
+  delegate_to: localhost
+  opnsense_uri:
+    url: >-
+      https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/monit/service/reconfigure
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    timeout: 60
+  changed_when: true
+
+- name: Read the uuid of each service
+  when: opnsense_monit_services | selectattr('depends', 'defined') | list | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: uuids
+    apply:
+      tags:
+        - monit
+  tags:
+    - monit
+  vars:
+    opnsense_api_module: monit/settings
+    opnsense_api_root: service
+    opnsense_api_actions:
+      search: searchService
+      get: getService
+    opnsense_api_match: [name]
+
+- name: Keep service uuids
+  when: opnsense_monit_services | selectattr('depends', 'defined') | list | length > 0
+  ansible.builtin.set_fact:
+    _opnsense_monit_service_uuids: "{{ opnsense_api_uuids }}"
+
+# A service can depend on one created in the same run, so the links are written after the services exist.
+- name: Write service dependencies
+  when: opnsense_monit_services | selectattr('depends', 'defined') | list | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - monit
+  tags:
+    - monit
+  vars:
+    opnsense_api_module: monit/settings
+    opnsense_api_root: service
+    opnsense_api_actions:
+      search: searchService
+      get: getService
+      add: addService
+      set: setService
+    opnsense_api_match: [name]
+    opnsense_api_label: name
+    opnsense_api_apply: monit/service/reconfigure
+    opnsense_api_create_only: []
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for s in opnsense_monit_services | selectattr('depends', 'defined') -%}
+      {%-   set ids = [] -%}
+      {%-   for d in s.depends -%}
+      {%-     if d in _opnsense_monit_service_uuids -%}{%- set _ = ids.append(_opnsense_monit_service_uuids[d]) -%}{%- endif -%}
+      {%-   endfor -%}
+      {%-   set _ = out.append({'name': s.name, 'depends': ids | join(',')}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Write the mail alert
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - monit
+  tags:
+    - monit
+  vars:
+    opnsense_api_module: monit/settings
+    opnsense_api_root: alert
+    opnsense_api_actions:
+      search: searchAlert
+      get: getAlert
+      add: addAlert
+      set: setAlert
+    opnsense_api_match: [recipient]
+    opnsense_api_label: recipient
+    opnsense_api_apply: monit/service/reconfigure
+    opnsense_api_wanted:
+      - enabled: "1"
+        recipient: "{{ opnsense_monit_alert_to }}"
+        noton: "0"
+        events: "{{ opnsense_monit_alert_events | join(',') }}"
+        description: Failures and recoveries
+        # One option per line (Monit reads an option to the end of its line), and the same text on every node: $HOST is expanded by the Monit that sends, so a mail names its sender even when the pair synchronises the alert.
+        format: "{{ (('from: ' ~ opnsense_monit_alert_from ~ '\n') if opnsense_monit_alert_from | length > 0 else '') ~ 'subject: [$HOST] $SERVICE $EVENT' }}"
+
+- name: Write general settings
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: setting
+    apply:
+      tags:
+        - settings
+  tags:
+    - settings
+  vars:
+    opnsense_api_module: monit/settings
+    opnsense_api_root: monit
+    opnsense_api_actions: {get: get, set: set}
+    opnsense_api_apply: monit/service/reconfigure
+    opnsense_api_wanted:
+      general:
+        enabled: "{{ '1' if opnsense_monit_enabled else '0' }}"
+        interval: "{{ opnsense_monit_interval }}"
+        startdelay: "{{ opnsense_monit_startdelay }}"
+        mailserver: "{{ opnsense_monit_mailserver }}"
+        port: "{{ opnsense_monit_mailserver_port }}"
+
+# vim: ft=yaml.ansible

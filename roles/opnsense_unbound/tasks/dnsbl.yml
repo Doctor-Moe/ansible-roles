@@ -1,0 +1,44 @@
+---
+# Each object of the DNSBL collection filters the names asked from its
+# source networks; the actions follow the naming of the other collections of
+# this service.
+- name: Write DNS block lists
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - unbound
+  tags:
+    - unbound
+  vars:
+    opnsense_api_module: unbound/settings
+    opnsense_api_root: blocklist
+    opnsense_api_actions:
+      search: searchDnsbl
+      get: getDnsbl
+      add: addDnsbl
+      set: setDnsbl
+    opnsense_api_match: [description]
+    opnsense_api_label: description
+    # The compiled lists are rebuilt by this call only: a reconfigure or a restart keeps the old ones.
+    opnsense_api_apply: unbound/service/dnsbl
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for b in opnsense_unbound_dnsbl -%}
+      {%-   set _ = out.append({
+              'enabled': b.enabled | d(true),
+              'description': b.name,
+              'type': b.types | join(','),
+              'lists': b.lists | d([]) | join(','),
+              'allowlists': b.allowlists | d([]) | join(','),
+              'blocklists': b.blocklists | d([]) | join(','),
+              'wildcards': b.wildcards | d([]) | join(','),
+              'source_nets': b.source_nets | d([]) | join(','),
+              'address': b.address | d(''),
+              'nxdomain': b.nxdomain | d(false),
+              'cache_ttl': b.cache_ttl | d(72000)}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# vim: ft=yaml.ansible

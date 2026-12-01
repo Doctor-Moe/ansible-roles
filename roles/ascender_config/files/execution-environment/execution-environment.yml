@@ -1,0 +1,37 @@
+---
+# Execution environment for Ascender jobs, built with ansible-builder (version 3 schema).
+# The base is Ascender's default image, so its Python, ansible-runner and receptor stay as shipped.
+# build.sh stages the collections file (dependencies.galaxy) into the build context.
+version: 3
+
+images:
+  base_image:
+    # The digest fixes the content; the tag is what Renovate follows to propose a newer digest.
+    name: ghcr.io/ctrliq/ascender-ee:latest@sha256:fc6d3993e4cd6fb81f91906b3aba92a5370755a80e16ce44b5c815eb77ab5286
+
+dependencies:
+  # The base image ships ansible-core 2.16, below the minimum of the collections it carries
+  # (community.general needs 2.19). 2.21 is the newest line its Python 3.12 supports.
+  ansible_core:
+    package_pip: ansible-core==2.21.6
+  galaxy: requirements.yml
+  python: requirements.txt
+
+additional_build_steps:
+  append_final:
+    # The base image ships packages with HIGH findings that have a fixed release in the distribution;
+    # upgrading only these keeps the rest of the layer set as shipped (the scan lists them by name).
+    - RUN dnf -y upgrade curl-minimal libcurl-minimal expat vim-minimal && dnf clean all
+    - RUN python3 -m pip install --no-cache-dir --upgrade 'setuptools>=78.1.1'
+    # sops decrypts the SOPS files a playbook reads through the community.sops vars plugin.
+    # The checksum is taken from the release it was downloaded from; a mismatch fails the build.
+    - ARG SOPS_VERSION=3.13.3
+    - |
+      RUN set -eu; \
+          base="https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}"; \
+          curl -fsSL -o /usr/local/bin/sops "${base}/sops-v${SOPS_VERSION}.linux.amd64"; \
+          curl -fsSL -o /tmp/sops.checksums "${base}/sops-v${SOPS_VERSION}.checksums.txt"; \
+          expected=$(grep " sops-v${SOPS_VERSION}.linux.amd64\$" /tmp/sops.checksums | cut -d ' ' -f 1); \
+          echo "${expected}  /usr/local/bin/sops" | sha256sum -c -; \
+          chmod 0755 /usr/local/bin/sops; \
+          rm -f /tmp/sops.checksums

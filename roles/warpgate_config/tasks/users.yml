@@ -1,0 +1,48 @@
+---
+# Users are matched by username. A missing one is created without credentials; the declared roles and public
+# keys are added to it. Nothing is removed from a user.
+- name: Create missing users
+  when: not ansible_check_mode
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/users"
+    method: POST
+    headers: "{{ _warpgate_config_headers }}"
+    body_format: json
+    body: {username: "{{ item.username }}", description: "{{ item.description | d('') }}"}
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [201]
+  changed_when: true
+  loop: "{{ warpgate_config_users | rejectattr('username', 'in', _warpgate_config_users.keys() | list) | list }}"
+  loop_control:
+    label: "{{ item.username }}"
+  no_log: true
+
+- name: Note new users
+  ansible.builtin.set_fact:
+    _warpgate_config_changes: >-
+      {{ _warpgate_config_changes + (warpgate_config_users | map(attribute='username')
+      | difference(_warpgate_config_users.keys() | list) | map('regex_replace', '^', 'create user ') | list) }}
+
+- name: Read the users again
+  ansible.builtin.include_tasks:
+    file: read.yml
+    apply:
+      tags:
+        - read
+  tags:
+    - read
+
+- name: Give each user its access
+  ansible.builtin.include_tasks:
+    file: user.yml
+    apply:
+      tags:
+        - user
+  tags:
+    - user
+  loop: "{{ warpgate_config_users | selectattr('username', 'in', _warpgate_config_users.keys() | list) | list }}"
+  loop_control:
+    loop_var: _warpgate_config_user
+    label: "{{ _warpgate_config_user.username }}"
+
+# vim: ft=yaml.ansible

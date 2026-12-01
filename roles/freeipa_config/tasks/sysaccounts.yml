@@ -1,0 +1,154 @@
+---
+# System accounts have no FreeIPA command: they are plain LDAP entries
+# under 'cn=sysaccounts', written as Directory Manager.
+- name: "Install the Python LDAP bindings"
+  when: freeipa_config_sysaccounts | length > 0 or freeipa_config_samba_domain | length > 0
+  ansible.builtin.package:
+    name: python3-ldap
+    state: present
+
+- name: "Read the directory base DN"
+  when: freeipa_config_sysaccounts | length > 0 or freeipa_config_samba_domain | length > 0
+  ansible.builtin.slurp:
+    src: /etc/ipa/default.conf
+  register: _freeipa_config_default_conf
+
+- name: "Compute the system accounts' base DN"
+  when: freeipa_config_sysaccounts | length > 0 or freeipa_config_samba_domain | length > 0
+  ansible.builtin.set_fact:
+    _freeipa_config_sysaccounts_dn: >-
+      cn=sysaccounts,cn=etc,{{ _freeipa_config_default_conf.content
+      | b64decode
+      | regex_search('(?m)^basedn\s*=\s*(\S+)', '\1') | first }}
+
+- name: "Compute the directory server's URI"
+  when: freeipa_config_sysaccounts | length > 0 or freeipa_config_samba_domain | length > 0
+  ansible.builtin.set_fact:
+    _freeipa_config_ldap_uri: >-
+      {{ freeipa_config_ldap_uri
+      if freeipa_config_ldap_uri | length > 0
+      else 'ldaps://' ~ (_freeipa_config_default_conf.content
+      | b64decode
+      | regex_search('(?m)^host\s*=\s*(\S+)', '\1') | first) }}
+
+# The password is stored hashed: it only seeds a new entry.
+- name: "Ensure the system accounts exist"
+  community.general.ldap_entry:
+    server_uri: "{{ _freeipa_config_ldap_uri }}"
+    bind_dn: cn=Directory Manager
+    bind_pw: "{{ freeipa_config_dm_password }}"
+    ca_path: "{{ freeipa_config_ca_file }}"
+    dn: "uid={{ item.name }},{{ _freeipa_config_sysaccounts_dn }}"
+    objectClass:
+      - account
+      - simplesecurityobject
+    attributes:
+      uid: "{{ item.name }}"
+      userPassword: "{{ item.password }}"
+      passwordExpirationTime: "20380119031407Z"
+      nsIdleTimeout: "0"
+  no_log: true
+  loop: "{{ freeipa_config_sysaccounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Not previewed under --check: the entry may not exist yet.
+- name: "Keep the system accounts' passwords in line with the inventory"
+  when: not ansible_check_mode
+  community.general.ldap_passwd:
+    server_uri: "{{ _freeipa_config_ldap_uri }}"
+    bind_dn: cn=Directory Manager
+    bind_pw: "{{ freeipa_config_dm_password }}"
+    ca_path: "{{ freeipa_config_ca_file }}"
+    dn: "uid={{ item.name }},{{ _freeipa_config_sysaccounts_dn }}"
+    passwd: "{{ item.password }}"
+  no_log: true
+  loop: "{{ freeipa_config_sysaccounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# An LDAP-backed SMB server reads the Samba attributes (hash included) as its bind account, which FreeIPA's default permissions do not allow.
+- name: "Allow system accounts to read Samba attributes"
+  when: item.samba | d(false) | bool
+  community.general.ldap_attrs:
+    server_uri: "{{ _freeipa_config_ldap_uri }}"
+    bind_dn: cn=Directory Manager
+    bind_pw: "{{ freeipa_config_dm_password }}"
+    ca_path: "{{ freeipa_config_ca_file }}"
+    dn: "cn=users,cn=accounts,{{ _freeipa_config_sysaccounts_dn | regex_replace('^cn=sysaccounts,cn=etc,', '') }}"
+    attributes:
+      aci: >-
+        (targetattr = "sambaSID || sambaAcctFlags || sambaNTPassword || sambaPrimaryGroupSID")
+        (version 3.0; acl "Samba attributes read by system account {{ item.name }}";
+        allow (read, search, compare) userdn = "ldap:///uid={{ item.name }},{{ _freeipa_config_sysaccounts_dn }}";)
+    state: present
+  no_log: true
+  loop: "{{ freeipa_config_sysaccounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Samba looks its domain object up by name at start-up and tries to create it when it is missing, which a read-only bind account cannot do.
+- name: "Read the domain SID"
+  when: freeipa_config_samba_domain | length > 0
+  check_mode: false
+  community.general.ldap_search:
+    server_uri: "{{ _freeipa_config_ldap_uri }}"
+    bind_dn: cn=Directory Manager
+    bind_pw: "{{ freeipa_config_dm_password }}"
+    ca_path: "{{ freeipa_config_ca_file }}"
+    dn: "cn=ad,cn=etc,{{ _freeipa_config_sysaccounts_dn | regex_replace('^cn=sysaccounts,cn=etc,', '') }}"
+    scope: onelevel
+    filter: "(ipaNTSecurityIdentifier=*)"
+    attrs: [ipaNTSecurityIdentifier]
+  no_log: true
+  register: _freeipa_config_domain_sid
+
+- name: "Ensure the Samba domain object exists"
+  when: freeipa_config_samba_domain | length > 0
+  community.general.ldap_entry:
+    server_uri: "{{ _freeipa_config_ldap_uri }}"
+    bind_dn: cn=Directory Manager
+    bind_pw: "{{ freeipa_config_dm_password }}"
+    ca_path: "{{ freeipa_config_ca_file }}"
+    dn: "sambaDomainName={{ freeipa_config_samba_domain }},cn=accounts,{{ _freeipa_config_sysaccounts_dn | regex_replace('^cn=sysaccounts,cn=etc,', '') }}"
+    objectClass: sambaDomain
+    attributes:
+      sambaDomainName: "{{ freeipa_config_samba_domain }}"
+      sambaSID: "{{ _freeipa_config_domain_sid.results[0].ipaNTSecurityIdentifier }}"
+      sambaAlgorithmicRidBase: "1000"
+  no_log: true
+
+- name: "Set the Samba domain policy"
+  when: freeipa_config_samba_domain | length > 0
+  community.general.ldap_attrs:
+    server_uri: "{{ _freeipa_config_ldap_uri }}"
+    bind_dn: cn=Directory Manager
+    bind_pw: "{{ freeipa_config_dm_password }}"
+    ca_path: "{{ freeipa_config_ca_file }}"
+    dn: "sambaDomainName={{ freeipa_config_samba_domain }},cn=accounts,{{ _freeipa_config_sysaccounts_dn | regex_replace('^cn=sysaccounts,cn=etc,', '') }}"
+    attributes: "{{ freeipa_config_samba_domain_policy }}"
+    state: exact
+  no_log: true
+
+- name: "Allow system accounts to read the Samba domain object"
+  when:
+    - freeipa_config_samba_domain | length > 0
+    - item.samba | d(false) | bool
+  community.general.ldap_attrs:
+    server_uri: "{{ _freeipa_config_ldap_uri }}"
+    bind_dn: cn=Directory Manager
+    bind_pw: "{{ freeipa_config_dm_password }}"
+    ca_path: "{{ freeipa_config_ca_file }}"
+    dn: "sambaDomainName={{ freeipa_config_samba_domain }},cn=accounts,{{ _freeipa_config_sysaccounts_dn | regex_replace('^cn=sysaccounts,cn=etc,', '') }}"
+    attributes:
+      aci: >-
+        (targetattr = "*")
+        (version 3.0; acl "Samba domain read by system account {{ item.name }}";
+        allow (read, search, compare) userdn = "ldap:///uid={{ item.name }},{{ _freeipa_config_sysaccounts_dn }}";)
+    state: present
+  no_log: true
+  loop: "{{ freeipa_config_sysaccounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# vim: ft=yaml.ansible

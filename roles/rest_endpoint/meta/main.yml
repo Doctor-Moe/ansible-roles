@@ -1,0 +1,14 @@
+---
+galaxy_info:
+  author: maintainers
+  description: Works out how the control node reaches a pfSense or OPNsense REST API, through an ssh tunnel on macOS
+  license: MIT
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Debian
+      versions: [all]
+    - name: MacOSX
+      versions: [all]
+  galaxy_tags: [pfsense, opnsense, rest, tunnel]
+
+dependencies: []

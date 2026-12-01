@@ -1,0 +1,28 @@
+---
+# Installs one plugin (_oa_plugin) and waits for the firmware job to end.
+- name: Start the install
+  delegate_to: localhost
+  opnsense_uri:
+    url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/core/firmware/install/{{ _oa_plugin }}"
+    method: POST
+    return_content: true
+  register: _oa_install
+  changed_when: true
+  failed_when: _oa_install.json.status | d('') != 'ok'
+  no_log: "{{ opnsense_api_no_log }}"
+
+# 'status' is running while the install goes on, then done (or error), with the log in 'log'.
+- name: Wait for the install to end
+  delegate_to: localhost
+  opnsense_uri:
+    url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/core/firmware/upgradestatus"
+    return_content: true
+  register: _oa_status
+  until: _oa_status.json.status | d('') in ['done', 'error']
+  retries: 60
+  delay: 5
+  changed_when: false
+  failed_when: _oa_status.json.status | d('') != 'done'
+  no_log: "{{ opnsense_api_no_log }}"
+
+# vim: ft=yaml.ansible

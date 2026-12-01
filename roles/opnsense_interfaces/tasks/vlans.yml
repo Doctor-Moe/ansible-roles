@@ -1,0 +1,57 @@
+---
+- name: Write VLAN devices
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - interfaces
+  tags:
+    - interfaces
+  vars:
+    opnsense_api_module: interfaces/vlan_settings
+    opnsense_api_root: vlan
+    opnsense_api_match: [if, tag]
+    opnsense_api_apply: interfaces/vlan_settings/reconfigure
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for v in opnsense_interfaces_vlans -%}
+      {%-   set body = {'if': v.parent, 'tag': v.tag, 'descr': v.descr} -%}
+      {%-   if v.pcp is defined -%}
+      {%-     set _ = body.update({'pcp': v.pcp}) -%}
+      {%-   endif -%}
+      {%-   if v.device is defined -%}
+      {%-     set _ = body.update({'vlanif': v.device}) -%}
+      {%-   endif -%}
+      {%-   set _ = out.append(body) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# The devices created above have a name now: read the collection again.
+- name: Read VLAN devices
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - interfaces
+  tags:
+    - interfaces
+  vars:
+    opnsense_api_manage: false
+    opnsense_api_module: interfaces/vlan_settings
+    opnsense_api_root: vlan
+    opnsense_api_match: [if, tag]
+    opnsense_api_wanted: []
+
+- name: Map VLANs to their device names
+  ansible.builtin.set_fact:
+    _oi_vlan_device: >-
+      {%- set out = {} -%}
+      {%- for v in opnsense_api_found -%}
+      {%-   set _ = out.update({v.flat['if'] ~ ':' ~ v.flat.tag:
+            v.flat.vlanif}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# vim: ft=yaml.ansible

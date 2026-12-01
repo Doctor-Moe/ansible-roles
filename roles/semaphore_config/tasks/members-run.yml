@@ -1,0 +1,25 @@
+---
+# Authenticates, then adds the read-only members of every declared project
+# that lists 'guests'; a project that does not exist yet is skipped.
+
+- name: "Authenticate"
+  ansible.builtin.include_tasks:
+    file: session.yml
+    apply:
+      tags:
+        - run
+        - semaphore_config-members
+
+- name: "Add read-only members to each project"
+  ansible.builtin.include_tasks:
+    file: members.yml
+    apply:
+      tags:
+        - run
+        - semaphore_config-members
+  loop: "{{ semaphore_config_members }}"
+  loop_control:
+    loop_var: semaphore_config_member
+    label: "{{ semaphore_config_member.project }}"
+
+# vim: ft=yaml.ansible

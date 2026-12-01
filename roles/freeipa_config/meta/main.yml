@@ -1,0 +1,22 @@
+---
+galaxy_info:
+  author: maintainers
+  description: >-
+    Declares FreeIPA directory content (ID ranges, groups, HBAC rules,
+    users and LDAP system accounts) in variables and brings a running
+    FreeIPA server in line with it.
+  license: MIT
+  min_ansible_version: "2.14"
+  platforms:
+    - name: EL
+      versions:
+        - "9"
+        - "10"
+  galaxy_tags:
+    - freeipa
+    - identity
+    - ldap
+
+dependencies: []
+
+# vim: ft=yaml.ansible

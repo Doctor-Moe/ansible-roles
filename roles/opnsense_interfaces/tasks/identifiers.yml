@@ -1,0 +1,45 @@
+---
+# Interface identifiers must match on both nodes of a pair, and the firewall picks the first free optN for each new assignment.
+# 'opnsense_interfaces_identifiers' maps a description to its identifier; the same map is given to both nodes.
+- name: Read identifiers in use
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: interfaces
+    apply:
+      tags:
+        - interfaces
+  tags:
+    - interfaces
+
+- name: Work out identifiers of new assignments
+  ansible.builtin.set_fact:
+    _oi_identifier_errors: >-
+      {%- set used = opnsense_api_interfaces.values() | list -%}
+      {%- set out = [] -%}
+      {%- for a in _oi_assigned -%}
+      {%-   set want = opnsense_interfaces_identifiers[a.descr] | d('') -%}
+      {%-   if a.descr in opnsense_api_interfaces -%}
+      {%-     if want != '' and opnsense_api_interfaces[a.descr] != want -%}
+      {%-       set _ = out.append(a.descr ~ ' is ' ~ opnsense_api_interfaces[a.descr] ~ ', declared ' ~ want) -%}
+      {%-     endif -%}
+      {%-   else -%}
+      {%-     set ns = namespace(next='') -%}
+      {%-     for n in range(1, 64) if ns.next == '' and ('opt' ~ n) not in used -%}
+      {%-       set ns.next = 'opt' ~ n -%}
+      {%-     endfor -%}
+      {%-     set _ = used.append(ns.next) -%}
+      {%-     if want == '' -%}
+      {%-       set _ = out.append(a.descr ~ ' is new and has no declared identifier (it would be ' ~ ns.next ~ ')') -%}
+      {%-     elif ns.next != want -%}
+      {%-       set _ = out.append(a.descr ~ ' would be ' ~ ns.next ~ ', declared ' ~ want) -%}
+      {%-     endif -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Refuse identifiers that differ from the declaration
+  ansible.builtin.assert:
+    that: _oi_identifier_errors | length == 0
+    fail_msg: "Interface identifiers differ from the declaration: {{ _oi_identifier_errors | join('; ') }}. Create the missing interfaces in the declared order, or fix the declaration."
+
+# vim: ft=yaml.ansible

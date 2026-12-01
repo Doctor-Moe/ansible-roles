@@ -1,0 +1,48 @@
+---
+# One browser flow per restricted role: the usual sign-in, then a sub-flow that denies a user without the role.
+# The check sits outside the alternatives, so a user already signed in is checked too.
+- name: "Declare the browser flow of each required role"
+  delegate_to: localhost
+  run_once: true
+  keycloak_config_flow:
+    url: "{{ keycloak_config_url }}"
+    auth_realm: "{{ keycloak_config_auth_realm }}"
+    username: "{{ keycloak_config_admin_username }}"
+    password: "{{ keycloak_config_admin_password }}"
+    ca_path: "{{ keycloak_config_ca_file | d(omit, true) }}"
+    realm: "{{ keycloak_config_realm }}"
+    alias: "browser-require-{{ item }}"
+    description: "Browser sign-in reserved to the members of role {{ item }}"
+    executions:
+      - flow: "{{ item }}-signin"
+        requirement: REQUIRED
+        executions:
+          - provider: auth-cookie
+            requirement: ALTERNATIVE
+          - flow: "{{ item }}-forms"
+            requirement: ALTERNATIVE
+            executions:
+              - provider: auth-username-password-form
+                requirement: REQUIRED
+      - flow: "{{ item }}-restrict"
+        requirement: CONDITIONAL
+        executions:
+          - provider: conditional-user-role
+            requirement: REQUIRED
+            config:
+              alias: "{{ item }}-lacks-role"
+              config:
+                condUserRole: "{{ item }}"
+                negate: "true"
+          - provider: deny-access-authenticator
+            requirement: REQUIRED
+            config:
+              alias: "{{ item }}-deny"
+              config:
+                denyErrorMessage: >-
+                  Access is reserved to the members of {{ item }}.
+  loop: >-
+    {{ keycloak_config_clients | selectattr('require_role', 'defined')
+    | map(attribute='require_role') | unique | list }}
+
+# vim: ft=yaml.ansible

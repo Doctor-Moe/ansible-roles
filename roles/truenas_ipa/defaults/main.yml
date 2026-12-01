@@ -1,0 +1,56 @@
+---
+
+# Nothing is changed unless this is true: a run reports what it would do.
+truenas_ipa_manage: false
+
+# IPA joins the domain with a Kerberos account; LDAP binds to the directory
+# with a DN and a password over LDAPS, which needs no join.
+truenas_ipa_service: IPA
+
+# The IPA domain, its base DN, and the server TrueNAS asks first. The realm
+# is detected by the join.
+truenas_ipa_domain: ""
+truenas_ipa_basedn: >-
+  dc={{ truenas_ipa_domain | split('.') | join(',dc=') }}
+truenas_ipa_target_server: ""
+
+# The name the server registers in the domain, 15 characters at most.
+truenas_ipa_hostname: "{{ inventory_hostname }}"
+
+# The account that joins (it needs the right to add hosts) and its password,
+# which TrueNAS uses once: it keeps a keytab afterwards. The same account
+# leaves the domain, which deletes the host entry, when the service changes.
+truenas_ipa_join_user: ""
+# Set by tasks_from join-account when it creates the account; the password is never an input.
+truenas_ipa_join_password: ""
+# The IPA role that gives the join account the privileges to add and delete hosts.
+truenas_ipa_join_role: Join appliances
+
+# Check the certificate of the IPA servers (the CA must be trusted).
+truenas_ipa_validate_certificates: true
+truenas_ipa_dns_updates: true
+
+# Service LDAP: the URLs are tried in the order given, so a list of servers
+# is a failover. The user and group bases default to the base DN.
+truenas_ipa_ldap_urls: []
+truenas_ipa_ldap_bind_dn: ""
+truenas_ipa_ldap_bind_password: ""
+truenas_ipa_ldap_schema: RFC2307BIS
+truenas_ipa_ldap_user_base: ""
+truenas_ipa_ldap_group_base: ""
+# PEM of the CA that signed the servers' certificates, imported when absent
+# so that TrueNAS trusts it; empty leaves the trust store alone.
+truenas_ipa_ldap_ca: ""
+truenas_ipa_ldap_ca_name: ldap-ca
+# Apply the LDAP settings even when they equal what the server reports (the
+# bind password cannot be read back).
+truenas_ipa_ldap_force: false
+
+# The TrueNAS API.
+truenas_ipa_api_host: "{{ ansible_host | default(inventory_hostname) }}"
+truenas_ipa_api_key: ""
+truenas_ipa_validate_certs: false
+# Seconds to wait for a job or a healthy state.
+truenas_ipa_wait: 180
+
+# vim: ft=yaml.ansible

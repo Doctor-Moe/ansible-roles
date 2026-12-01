@@ -1,0 +1,108 @@
+---
+# Deletes the instances named in opnsense_openvpn_instances_absent; the call module skips under --check.
+- name: Read instances
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - openvpn
+  tags:
+    - openvpn
+  vars:
+    opnsense_api_manage: false
+    opnsense_api_module: openvpn/instances
+    opnsense_api_root: instance
+    opnsense_api_actions: {search: search, get: get, add: add, set: set}
+    opnsense_api_match: [description]
+    opnsense_api_label: description
+    opnsense_api_wanted: []
+
+- name: Report instances to retire
+  ansible.builtin.debug:
+    msg: "to delete: {{ opnsense_api_found | selectattr('flat.description', 'in', opnsense_openvpn_instances_absent) | map(attribute='flat.description') | list }}"
+
+- name: Delete retired instances
+  when: opnsense_api_manage|bool
+  delegate_to: localhost
+  changed_when: true
+  opnsense_uri:
+    url: >-
+      https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/openvpn/instances/del/{{ item.uuid }}
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    timeout: 30
+  loop: "{{ opnsense_api_found | selectattr('flat.description', 'in', opnsense_openvpn_instances_absent) | list }}"
+  loop_control:
+    label: "{{ item.flat.description }}"
+  register: _oo_retired
+
+- name: Reload the service after a deletion
+  when: _oo_retired is changed
+  delegate_to: localhost
+  opnsense_uri:
+    url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/openvpn/service/reconfigure"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    timeout: 60
+
+# The gateways of a retired exit stay behind with their interface assignment and report offline for good.
+- name: Read gateways
+  when: opnsense_openvpn_gateways_absent | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - openvpn
+  tags:
+    - openvpn
+  vars:
+    opnsense_api_manage: false
+    opnsense_api_module: routing/settings
+    opnsense_api_root: gateway_item
+    opnsense_api_actions: {search: searchGateway, get: getGateway, add: addGateway, set: setGateway}
+    opnsense_api_match: [name]
+    opnsense_api_label: name
+    opnsense_api_wanted: []
+
+- name: Report gateways to retire
+  when: opnsense_openvpn_gateways_absent | length > 0
+  ansible.builtin.debug:
+    msg: "to delete: {{ opnsense_api_found | selectattr('flat.name', 'in', opnsense_openvpn_gateways_absent) | map(attribute='flat.name') | list }}"
+
+- name: Delete retired gateways
+  when:
+    - opnsense_openvpn_gateways_absent | length > 0
+    - opnsense_api_manage|bool
+  delegate_to: localhost
+  changed_when: true
+  opnsense_uri:
+    url: >-
+      https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/routing/settings/delGateway/{{ item.uuid }}
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    timeout: 30
+  loop: "{{ opnsense_api_found | selectattr('flat.name', 'in', opnsense_openvpn_gateways_absent) | list }}"
+  loop_control:
+    label: "{{ item.flat.name }}"
+  register: _oo_retired_gw
+
+- name: Reload routing after a gateway deletion
+  when: _oo_retired_gw is changed
+  delegate_to: localhost
+  opnsense_uri:
+    url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/routing/settings/reconfigure"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    timeout: 60
+
+# vim: ft=yaml.ansible

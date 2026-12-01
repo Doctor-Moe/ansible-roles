@@ -1,0 +1,95 @@
+---
+- name: Build the declared virtual addresses
+  ansible.builtin.set_fact:
+    _oi_vips: >-
+      {%- set out = [] -%}
+      {%- for v in opnsense_interfaces_vips -%}
+      {%-   set body = {
+              'interface': opnsense_api_interfaces[v.interface] | d(v.interface),
+              'mode': v.mode,
+              'network': v.network,
+              'descr': v.descr | d('')} -%}
+      {%-   if v.mode == 'carp' -%}
+      {%-     set _ = body.update({
+                'vhid': v.vhid, 'advbase': v.advbase | d(1),
+                'advskew': v.advskew | d(0),
+                'password': v.password | d('')}) -%}
+      {%-   endif -%}
+      {%-   if v.mode == 'ipalias' and v.vhid is defined -%}
+      {%-     set _ = body.update({'vhid': v.vhid}) -%}
+      {%-   endif -%}
+      {%-   set _ = out.append(body) -%}
+      {%- endfor -%}
+      {{ out }}
+  no_log: true
+
+# The CARP password is part of the object. A write that stops half way still reloads the addresses written so far:
+# an address saved but not reloaded leaves its peer the only node that advertises it, and the peer becomes master.
+- name: Write virtual addresses
+  block:
+    - name: Write declared addresses
+      ansible.builtin.include_role:
+        name: opnsense_api
+        tasks_from: grid
+        apply:
+          tags:
+            - interfaces
+      tags:
+        - interfaces
+      vars:
+        opnsense_api_module: interfaces/vip_settings
+        opnsense_api_root: vip
+        opnsense_api_match: [interface, network]
+        opnsense_api_apply: interfaces/vip_settings/reconfigure
+        opnsense_api_no_log: true
+        opnsense_api_wanted: "{{ _oi_vips }}"
+  rescue:
+    - name: Reload the addresses written before the failure
+      when: opnsense_api_manage | bool and not ansible_check_mode
+      delegate_to: localhost
+      opnsense_uri:
+        url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/interfaces/vip_settings/reconfigure"
+        method: POST
+        headers:
+          Authorization: "Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}"
+        validate_certs: "{{ opnsense_api_validate_certs }}"
+        body_format: json
+        body: {}
+      no_log: true
+    - name: Stop after the reload
+      ansible.builtin.fail:
+        msg: The virtual addresses could not all be written; those written were reloaded so that this node keeps advertising them
+
+# A node that advertises nothing for an address leaves its peer master of it, whatever the skews.
+- name: Read the CARP state
+  when: opnsense_interfaces_carp_state | length > 0
+  delegate_to: localhost
+  check_mode: false
+  opnsense_uri:
+    url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/diagnostics/interface/get_vip_status"
+    headers:
+      Authorization: "Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    return_content: true
+  register: _oi_carp
+  until: >-
+    _oi_carp.json.rows | selectattr('mode', 'eq', 'carp')
+    | rejectattr('status', 'eq', opnsense_interfaces_carp_state) | list | length == 0
+  retries: 6
+  delay: 5
+  failed_when: false
+  no_log: true
+
+- name: Check the CARP state
+  when: opnsense_interfaces_carp_state | length > 0 and not ansible_check_mode
+  ansible.builtin.assert:
+    that: >-
+      _oi_carp.json.rows | selectattr('mode', 'eq', 'carp')
+      | rejectattr('status', 'eq', opnsense_interfaces_carp_state) | list | length == 0
+    fail_msg: >-
+      CARP addresses not {{ opnsense_interfaces_carp_state }}:
+      {{ _oi_carp.json.rows | selectattr('mode', 'eq', 'carp')
+      | rejectattr('status', 'eq', opnsense_interfaces_carp_state)
+      | map(attribute='interface') | unique | list }}
+
+# vim: ft=yaml.ansible

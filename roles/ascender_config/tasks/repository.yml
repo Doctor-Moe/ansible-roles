@@ -1,0 +1,80 @@
+---
+# A repository is a source-control project; job templates read their playbooks from it once it has synchronised.
+
+- name: "Create the project {{ ascender_repository.name }}"
+  ansible.builtin.include_tasks:
+    file: upsert.yml
+    apply:
+      tags:
+        - upsert
+  tags:
+    - upsert
+  vars:
+    _ep: projects
+    _name: "{{ ascender_project.name }}/{{ ascender_repository.name }}"
+    _lookup: {name: "{{ ascender_repository.name }}", organization: "{{ ascender_config_ids['organizations/' ~ ascender_project.name] }}"}
+    _body:
+      scm_type: git
+      scm_url: "{{ ascender_repository.url }}"
+      scm_branch: "{{ ascender_repository.branch | default('') }}"
+      scm_update_on_launch: true
+      credential: "{{ ascender_config_ids['credentials/' ~ ascender_project.name ~ '/' ~ ascender_repository.key] | default(none) if ascender_repository.key | default('') | length > 0 else none }}"
+      default_environment: "{{ ascender_config_ee_id }}"
+
+# A changed project is not synchronised again by itself, so a failed or missing state starts an update.
+- name: "Read the state of the project {{ ascender_repository.name }}"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/projects/{{ _ascender_id }}/"
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    return_content: true
+  register: _state
+  check_mode: false
+  changed_when: false
+  no_log: true
+  when: _ascender_id | int > 0
+
+- name: "Start an update of the project {{ ascender_repository.name }}"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/projects/{{ _ascender_id }}/update/"
+    method: POST
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    status_code: 202
+  changed_when: true
+  no_log: true
+  when:
+    - _ascender_id | int > 0
+    - _state.json.status in ['failed', 'error', 'canceled', 'never updated', 'missing']
+
+- name: "Wait for the project {{ ascender_repository.name }} to synchronise"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/projects/{{ _ascender_id }}/"
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    return_content: true
+  register: _sync
+  until: _sync.json.status in ['successful', 'failed', 'error', 'canceled']
+  retries: "{{ ascender_config_sync_retries }}"
+  delay: "{{ ascender_config_sync_delay }}"
+  check_mode: false
+  changed_when: false
+  no_log: true
+  when: _ascender_id | int > 0
+
+- name: "Check the project {{ ascender_repository.name }} synchronised"
+  ansible.builtin.assert:
+    that: _sync.json.status == 'successful'
+    fail_msg: "The project {{ ascender_repository.name }} ended {{ _sync.json.status }}: {{ _sync.json.summary_fields.last_job.id | default('no update job') }}"
+  when: _ascender_id | int > 0
+
+# vim: ft=yaml.ansible

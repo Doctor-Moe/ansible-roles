@@ -1,0 +1,109 @@
+---
+# Inventories of the project: created when missing, brought in line with
+# the declaration otherwise.
+
+- name: "Read inventories"
+  check_mode: false
+  when: semaphore_config_pid | int > 0
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/inventory"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_invs_raw
+
+- name: "Index inventories"
+  ansible.builtin.set_fact:
+    semaphore_config_invs_live: >-
+      {{ semaphore_config_invs_raw.json | default([]) | semaphore_by_name }}
+    semaphore_config_plan: []
+
+- name: "Compare inventories"
+  vars:
+    live: "{{ semaphore_config_invs_live[item.name] | default({}) }}"
+    repo_id: >-
+      {{ (semaphore_config_repos_live[item.repository] | default({})).id
+      | default(0) if item.repository is defined else 0 }}
+    key_id: >-
+      {{ (semaphore_config_keys_live[item.key] | default({})).id
+      | default(0) }}
+    differs: >-
+      {{ ([] if live.type | default('') == item.type | default('file')
+      else ['type'])
+      + ([] if live.inventory | default('') == item.path else ['path'])
+      + ([] if repo_id | int == 0
+      or live.repository_id | default(0) == repo_id else ['repository'])
+      + ([] if key_id | int == 0
+      or live.ssh_key_id | default(0) == key_id else ['key']) }}
+    op: >-
+      {{ 'create' if item.name not in semaphore_config_invs_live
+      else ('update' if differs | length > 0 else 'none') }}
+  when: op != 'none'
+  ansible.builtin.set_fact:
+    semaphore_config_plan: >-
+      {{ semaphore_config_plan + [{
+      'op': op, 'item': item,
+      'line': 'inventory ' ~ item.name ~ ': ' ~ op
+      ~ (' [existing: ' ~ (semaphore_config_invs_live | list | join(', ') or 'none') ~ ']' if op == 'create' else '')
+      ~ (' (' ~ differs | join(', ') ~ ')' if op == 'update' else '')}] }}
+  loop: "{{ semaphore_config_project.inventories | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Show what will change in inventories"
+  ansible.builtin.debug:
+    msg: >-
+      {{ semaphore_config_plan | map(attribute='line') | list
+      or ['nothing to change'] }}
+
+- name: "Create or update inventories"
+  vars:
+    live: "{{ semaphore_config_invs_live[item.item.name] | default({}) }}"
+    repo_id: >-
+      {{ (semaphore_config_repos_live[item.item.repository]
+      | default({})).id | default(0) if item.item.repository is defined
+      else 0 }}
+    key_id: >-
+      {{ (semaphore_config_keys_live[item.item.key] | default({})).id
+      | default(0) }}
+    become_id: >-
+      {{ (semaphore_config_keys_live[item.item.become_key]
+      | default({})).id | default(0) if item.item.become_key is defined
+      else 0 }}
+  ansible.builtin.uri:
+    url: >-
+      {{ semaphore_config_api }}/inventory{{
+      '/' ~ live.id if item.op == 'update' else '' }}
+    method: "{{ 'PUT' if item.op == 'update' else 'POST' }}"
+    headers: "{{ semaphore_config_headers }}"
+    body_format: json
+    body: >-
+      {{ live | combine({
+      'name': item.item.name,
+      'project_id': semaphore_config_pid | int,
+      'type': item.item.type | default('file'),
+      'inventory': item.item.path,
+      'repository_id': (repo_id | int) if repo_id | int > 0 else none,
+      'ssh_key_id': key_id | int,
+      'become_key_id': (become_id | int) if become_id | int > 0 else none}) }}
+    status_code: [201, 204]
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  changed_when: true
+  loop: "{{ semaphore_config_plan }}"
+  loop_control:
+    label: "{{ item.line }}"
+
+- name: "Read the inventories again"
+  check_mode: false
+  when: semaphore_config_pid | int > 0
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/inventory"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_invs_raw
+
+- name: "Index the inventories again"
+  ansible.builtin.set_fact:
+    semaphore_config_invs_live: >-
+      {{ semaphore_config_invs_raw.json | default([]) | semaphore_by_name }}
+
+# vim: ft=yaml.ansible

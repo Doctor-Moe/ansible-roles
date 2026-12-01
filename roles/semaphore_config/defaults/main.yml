@@ -1,0 +1,50 @@
+---
+# Off by default: a run of the role then never touches Semaphore.
+semaphore_config_manage: false
+
+# Delete the task templates, inventories and repositories of a project that its
+# declaration no longer names; off, they are only listed.
+semaphore_config_prune: false
+
+# Address of the Semaphore API as seen from the host the role runs on.
+semaphore_config_url: http://127.0.0.1:3000
+semaphore_config_validate_certs: true
+
+# Administrator the role logs in as.
+semaphore_config_admin: admin
+semaphore_config_admin_password: ""
+
+# An API token (Semaphore: account menu, API Tokens) replaces the login
+# above. It carries the rights of its user and does not expire unless set
+# to; keep it in a sops variable.
+semaphore_config_api_token: ""
+
+# Replace the secrets Semaphore already holds (private keys, variable
+# group secrets) with the declared values. Without it they are only ever
+# created.
+semaphore_config_rotate: false
+
+# The projects to keep, see README.
+semaphore_config_projects: []
+
+# --- Purge of the task history (tasks_from: purge) ----------------------
+# Finished tasks older than this many days are deleted with their logs...
+semaphore_config_purge_keep_days: 30
+# ...except the newest ones of each template, whatever their age.
+semaphore_config_purge_keep_last: 5
+# Identifiers of tasks to delete whatever their age (finished ones only):
+# a list, or a text such as "19, 22".
+semaphore_config_purge_ids: []
+# Projects to purge, by name; all of them when empty.
+semaphore_config_purge_projects: []
+# Safety bound on the number of passes over a project (the API may
+# return only part of a long history).
+semaphore_config_purge_max_passes: 20
+
+# vim: ft=yaml.ansible
+
+# Read-only members: a list of {project: <name>, guests: [<logins>]}; an SSO account is added once it has signed in.
+semaphore_config_members: []
+
+# {projects: [names], users: [logins]}: projects whose failed tasks mail the listed users; empty leaves alerts as they are.
+semaphore_config_alerts: {}

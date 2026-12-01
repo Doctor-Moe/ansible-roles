@@ -1,0 +1,14 @@
+---
+# Without 'ascender_config_manage', a run never touches the controller.
+
+- name: "Bring the controller in line with declared projects"
+  when: ascender_config_manage | bool
+  ansible.builtin.include_tasks:
+    file: run.yml
+    apply:
+      tags:
+        - run
+  tags:
+    - run
+
+# vim: ft=yaml.ansible

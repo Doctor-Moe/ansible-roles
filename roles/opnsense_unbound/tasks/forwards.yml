@@ -1,0 +1,41 @@
+---
+# One object per server: the zone '.' is stored as an empty domain.
+- name: Write forwarding servers
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - unbound
+  tags:
+    - unbound
+  vars:
+    opnsense_api_module: unbound/settings
+    opnsense_api_root: dot
+    opnsense_api_actions:
+      search: searchForward
+      get: getForward
+      add: addForward
+      set: setForward
+    opnsense_api_match: [domain, server, port]
+    opnsense_api_label: server
+    opnsense_api_apply: unbound/service/reconfigure
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for z in opnsense_unbound_forwards -%}
+      {%-   for address in z.addresses -%}
+      {%-     set _ = out.append({
+                'enabled': true,
+                'type': 'dot' if z.verify is defined else 'forward',
+                'domain': '' if z.name == '.' else z.name,
+                'server': address,
+                'port': z.port | d(853 if z.verify is defined else 53),
+                'verify': z.verify | d(''),
+                'forward_tcp_upstream': z.tcp | d(false),
+                'forward_first': z.first | d(false),
+                'description': z.description | d('')}) -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+# vim: ft=yaml.ansible

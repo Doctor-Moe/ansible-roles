@@ -1,0 +1,118 @@
+---
+# Keys of the project. A key is created when missing and its secret never
+# changes, unless 'semaphore_config_rotate' is set.
+
+- name: "Read keys"
+  check_mode: false
+  when: semaphore_config_pid | int > 0
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/keys"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_keys_raw
+
+- name: "Index keys"
+  ansible.builtin.set_fact:
+    semaphore_config_keys_live: >-
+      {{ semaphore_config_keys_raw.json | default([]) | semaphore_by_name }}
+    semaphore_config_plan: []
+
+- name: "Compare keys"
+  vars:
+    exists: "{{ item.name in semaphore_config_keys_live }}"
+    secret: >-
+      {{ item.private_key | default(item.password, true) | default('', true) }}
+    op: >-
+      {{ ('update' if exists and semaphore_config_rotate | bool
+      and secret | length > 0 else 'none') if exists else 'create' }}
+  when: op != 'none'
+  ansible.builtin.set_fact:
+    semaphore_config_plan: >-
+      {{ semaphore_config_plan + [{
+      'op': op, 'item': item,
+      'line': 'key ' ~ item.name ~ ': ' ~ op
+      ~ (' [existing: ' ~ (semaphore_config_keys_live | list | join(', ') or 'none') ~ ']' if op == 'create' else '')
+      ~ (' (NO SECRET GIVEN: applying will fail)'
+      if op == 'create' and (item.type | default('none')) != 'none'
+      and secret | length == 0 else '')}] }}
+  loop: "{{ semaphore_config_project.access_keys | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# The private key is sent with exactly one final newline: OpenSSH refuses
+# a key without it, and a value pasted into a sops file often lacks it.
+
+# A key to create needs its secret. Applying without it is refused; the
+# check mode goes on, so the rest of the plan stays visible, and flags it.
+- name: "Check secrets of keys to create"
+  vars:
+    has_secret: >-
+      {{ item.item.type | default('none') == 'none'
+      or (item.item.private_key | default(item.item.password, true)
+      | default('', true) | length > 0) }}
+  ansible.builtin.assert:
+    that: has_secret | bool or ansible_check_mode
+    fail_msg: >-
+      The key '{{ item.item.name }}' does not exist in Semaphore and has no
+      'private_key' (or 'password') to create it with.
+  no_log: true
+  when: item.op == 'create'
+  loop: "{{ semaphore_config_plan }}"
+  loop_control:
+    label: "{{ item.line }}"
+
+- name: "Show what will change in keys"
+  ansible.builtin.debug:
+    msg: >-
+      {{ semaphore_config_plan | map(attribute='line') | list
+      or ['nothing to change'] }}
+
+- name: "Create or update keys"
+  no_log: true
+  vars:
+    key_id: >-
+      {{ (semaphore_config_keys_live[item.item.name] | default({})).id
+      | default(0) }}
+  ansible.builtin.uri:
+    url: >-
+      {{ semaphore_config_api }}/keys{{
+      '/' ~ key_id if item.op == 'update' else '' }}
+    method: "{{ 'PUT' if item.op == 'update' else 'POST' }}"
+    headers: "{{ semaphore_config_headers }}"
+    body_format: json
+    body:
+      id: "{{ key_id | int if item.op == 'update' else omit }}"
+      name: "{{ item.item.name }}"
+      type: "{{ item.item.type | default('none') }}"
+      project_id: "{{ semaphore_config_pid | int }}"
+      override_secret: "{{ item.op == 'update' }}"
+      ssh:
+        login: "{{ item.item.login | default('') }}"
+        passphrase: "{{ item.item.passphrase | default('') }}"
+        private_key: "{{ item.item.private_key | default('', true) | trim ~ ('\n' if item.item.private_key | default('', true) | length > 0 else '') }}"
+      login_password:
+        login: "{{ item.item.login | default('') }}"
+        password: "{{ item.item.password | default('') }}"
+    status_code: [201, 204]
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  changed_when: true
+  loop: "{{ semaphore_config_plan }}"
+  loop_control:
+    label: "{{ item.line }}"
+
+# Later stages look keys up by name.
+- name: "Read the keys again"
+  check_mode: false
+  when: semaphore_config_pid | int > 0
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/keys"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_keys_raw
+
+- name: "Index the keys again"
+  ansible.builtin.set_fact:
+    semaphore_config_keys_live: >-
+      {{ semaphore_config_keys_raw.json | default([]) | semaphore_by_name }}
+
+# vim: ft=yaml.ansible

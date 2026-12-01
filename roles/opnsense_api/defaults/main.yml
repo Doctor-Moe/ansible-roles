@@ -1,0 +1,54 @@
+---
+# REST API of the firewall. The role runs on the control node.
+opnsense_api_host: ""
+opnsense_api_port: 443
+opnsense_api_key: ""
+opnsense_api_secret: ""
+opnsense_api_validate_certs: true
+
+# Off: the role reads and reports what it would do. On: it writes. With
+# --check nothing is written either way.
+opnsense_api_manage: false
+
+# Off: nothing is written even when 'opnsense_api_manage' is on (items the other node of a pair synchronises).
+opnsense_api_write: true
+
+# On: a call that changes something only records its apply endpoint, and
+# tasks_from apply applies each recorded endpoint once at the end.
+opnsense_api_defer_apply: false
+
+# Per-call inputs, set with vars: on include_role. grid.yml takes module, root, actions, wanted, match,
+# label and apply; setting.yml takes module, root, apply, actions and wanted. See the README, "Variables".
+opnsense_api_module: ""
+opnsense_api_root: ""
+opnsense_api_actions:
+  search: searchItem
+  get: getItem
+  add: addItem
+  set: setItem
+opnsense_api_wanted: []
+opnsense_api_match: []
+opnsense_api_label: descr
+opnsense_api_apply: ""
+
+# Fields that are sent when an object is created but that the firewall does
+# not return, so they are neither compared nor sent again (a certificate
+# to import, for example).
+opnsense_api_create_only: []
+
+# Hide requests and answers from the log (secrets in the objects).
+opnsense_api_no_log: false
+
+# reboot.yml: reboot the firewall. Off: it only reads the CARP states and refuses a reboot that would cut the traffic.
+# Tries to see it go down (one per second) and to see it answer again (about every 5 s).
+opnsense_api_reboot: false
+opnsense_api_reboot_standalone: false
+# Accept a reboot of the MASTER, to prove the automatic CARP failover of the peer.
+opnsense_api_reboot_failover: false
+opnsense_api_reboot_down_tries: 90
+opnsense_api_reboot_up_tries: 60
+
+# Addresses of the firewall meant: one of them must be held by the firewall that answers. Empty: no check.
+opnsense_api_identity_addresses: []
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,80 @@
+---
+# Installs the plugins named in opnsense_api_plugins (package names such as os-tayga) that are
+# not installed yet, through the firmware API, and waits for the install to end.
+# Sets opnsense_api_plugins_missing (the names that were not installed).
+- name: Check the endpoint and the call
+  ansible.builtin.include_tasks:
+    file: check.yml
+    apply:
+      tags:
+        - opnsense_api-check
+  tags:
+    - opnsense_api-check
+
+- name: Call the firmware API
+  module_defaults:
+    opnsense_uri:
+      headers:
+        Authorization: "Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}"
+      validate_certs: "{{ opnsense_api_validate_certs }}"
+      timeout: 60
+  block:
+    - name: Read installed packages
+      delegate_to: localhost
+      check_mode: false
+      opnsense_uri:
+        url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/core/firmware/info"
+        return_content: true
+      register: _oa_firmware
+      no_log: "{{ opnsense_api_no_log }}"
+
+    # 'package' lists every package of the repository, installed or not: 'installed' is '1' (a string) for the installed ones.
+    - name: Work out missing plugins
+      ansible.builtin.set_fact:
+        opnsense_api_plugins_missing: >-
+          {{ opnsense_api_plugins
+          | difference(_oa_firmware.json.package | d([]) | selectattr('installed', 'in', ['1', 1])
+          | map(attribute='name') | list) }}
+
+    - name: Show what is missing
+      ansible.builtin.debug:
+        msg:
+          keys: "{{ _oa_firmware.json.keys() | list }}"
+          missing: "{{ opnsense_api_plugins_missing }}"
+
+    # The firmware runs one job at a time: each install is started and awaited before the next.
+    - name: Install one plugin after the other
+      when:
+        - opnsense_api_manage | bool
+        - opnsense_api_write | bool
+        - not ansible_check_mode
+      ansible.builtin.include_tasks:
+        file: plugin-one.yml
+        apply:
+          tags:
+            - plugin-one
+      tags:
+        - plugin-one
+      loop: "{{ opnsense_api_plugins_missing }}"
+      loop_control:
+        loop_var: _oa_plugin
+
+    # A refused install (for example a pending firmware update) still ends as 'done', so the result is read back.
+    - name: Read installed packages again
+      when:
+        - opnsense_api_manage | bool
+        - opnsense_api_write | bool
+        - not ansible_check_mode
+        - opnsense_api_plugins_missing | length > 0
+      delegate_to: localhost
+      opnsense_uri:
+        url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/core/firmware/info"
+        return_content: true
+      register: _oa_after
+      failed_when: >-
+        opnsense_api_plugins_missing
+        | difference(_oa_after.json.package | d([]) | selectattr('installed', 'in', ['1', 1]) | map(attribute='name') | list)
+        | length > 0
+      no_log: "{{ opnsense_api_no_log }}"
+
+# vim: ft=yaml.ansible

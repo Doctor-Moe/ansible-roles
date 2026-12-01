@@ -1,0 +1,110 @@
+---
+# A declared interface is described by 'descr'; the firewall names it
+# (lan, opt1...) when it is added.
+# New interfaces are written in the order of their declared identifiers, because the firewall hands out the first free one.
+- name: Order declared interfaces
+  ansible.builtin.set_fact:
+    _oi_ordered: >-
+      {%- set keyed = [] -%}
+      {%- for a in opnsense_interfaces_assignments -%}
+      {%-   set want = opnsense_interfaces_identifiers[a.descr] | d('') -%}
+      {%-   set _ = keyed.append({'k': (want[3:] | int) if want.startswith('opt') else 100 + loop.index, 'a': a}) -%}
+      {%- endfor -%}
+      {{ keyed | sort(attribute='k') | map(attribute='a') | list }}
+
+- name: Build declared interfaces
+  ansible.builtin.set_fact:
+    _oi_assigned: >-
+      {%- set out = [] -%}
+      {%- for a in _oi_ordered -%}
+      {%-   set dev = a.device -%}
+      {%-   if dev is mapping -%}
+      {%-     set dev = _oi_vlan_device[dev.parent ~ ':' ~ dev.tag]
+                | d(dev.parent ~ '.' ~ dev.tag) -%}
+      {%-   endif -%}
+      {%-   set v4 = a.ipv4 | d('') -%}
+      {%-   set v6 = a.ipv6 | d('') -%}
+      {%-   set body = {
+              'descr': a.descr, 'if': dev,
+              'enable': a.enabled | d(true),
+              'type4': 'dhcp' if v4 == 'dhcp'
+                       else ('staticv4' if v4 else ''),
+              'ipaddr': '' if v4 in ['', 'dhcp'] else v4,
+              'type6': v6 if v6 in ['dhcp6', 'slaac', 'track6']
+                       else ('staticv6' if v6 else ''),
+              'ipaddrv6': '' if v6 in ['', 'dhcp6', 'slaac', 'track6']
+                          else v6} -%}
+      {%-   if a.mtu is defined -%}
+      {%-     set _ = body.update({'mtu': a.mtu}) -%}
+      {%-   endif -%}
+      {%-   if a.lock is defined -%}
+      {%-     set _ = body.update({'lock': a.lock}) -%}
+      {%-   endif -%}
+      {%-   if a.fields is defined -%}
+      {%-     set _ = body.update(a.fields) -%}
+      {%-   endif -%}
+      {#- The API takes the identifier of the tracked interface (the built-in uplink is wan) and the prefix id as text in hex (0x0). -#}
+      {%-   if a.track6 is defined -%}
+      {%-     set _ = body.update({
+                'track6-interface': opnsense_interfaces_identifiers[a.track6.interface] | d('wan' if a.track6.interface == 'WAN' else a.track6.interface),
+                'track6-prefix-id': '0x%x' | format(a.track6.prefix_id | d(0) | int)}) -%}
+      {%-   endif -%}
+      {%-   set _ = out.append(body) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Check interface identifiers
+  when: opnsense_interfaces_identifiers | length > 0
+  ansible.builtin.include_tasks:
+    file: identifiers.yml
+    apply:
+      tags:
+        - identifiers
+  tags:
+    - identifiers
+
+- name: Write interfaces
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - interfaces
+  tags:
+    - interfaces
+  vars:
+    opnsense_api_module: interfaces/assignment
+    opnsense_api_root: interface
+    opnsense_api_match: [descr]
+    opnsense_api_apply: interfaces/assignment/reconfigure
+    opnsense_api_wanted: "{{ _oi_assigned }}"
+
+# A new interface is stored with its device and description only: a second pass sets its enablement and addresses.
+- name: Complete new interfaces
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - interfaces
+  tags:
+    - interfaces
+  vars:
+    opnsense_api_module: interfaces/assignment
+    opnsense_api_root: interface
+    opnsense_api_match: [descr]
+    opnsense_api_apply: interfaces/assignment/reconfigure
+    opnsense_api_wanted: "{{ _oi_assigned }}"
+
+# The identifiers (lan, opt1...) of the interfaces, new ones included.
+- name: Read interfaces
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: interfaces
+    apply:
+      tags:
+        - interfaces
+  tags:
+    - interfaces
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,68 @@
+---
+# Sets on localhost the endpoint that REST calls delegated to localhost must use, instead of 'pf.rest_host'.
+# On macOS the API is reached through a tunnel that stays up. See the README, Design notes.
+- name: "Gather minimal facts on localhost (OS family only), if not already known"
+  when: hostvars['localhost'].ansible_facts.os_family is not defined
+  delegate_to: localhost
+  delegate_facts: true
+  become: false
+  run_once: true
+  ansible.builtin.setup:
+    gather_subset:
+      - "!all"
+      - "!min"
+      - distribution
+
+- name: "Ensure a local ssh tunnel to the pfSense REST API is up (macOS control node only)"
+  when: hostvars['localhost'].ansible_facts.os_family | d('') == 'Darwin'
+  delegate_to: localhost
+  become: false
+  run_once: true
+  # Runs under '--check' too: later read-only calls need the tunnel open.
+  check_mode: false
+  # Bounded and not fatal: a firewall too loaded to finish the ssh handshake
+  # must not block plays that do not need it ('ConnectTimeout' bounds the
+  # TCP connect only), so 'timeout' wraps the command and a failure is skipped.
+  ignore_errors: true
+  changed_when: false
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      ssh -S /tmp/pfsense-rest-tunnel.sock -O check "{{ rest_endpoint_pfsense_ssh_user }}@{{ pf.rest_host }}" >/dev/null 2>&1 && exit 0
+      if lsof -nP -iTCP:{{ rest_endpoint_pfsense_tunnel_port }} -sTCP:LISTEN >/dev/null 2>&1; then
+        echo "port {{ rest_endpoint_pfsense_tunnel_port }} is held by a listener that is not this tunnel" >&2
+        exit 1
+      fi
+      tcmd=""
+      if command -v timeout >/dev/null 2>&1; then
+        tcmd="timeout {{ rest_endpoint_timeout }}"
+      elif command -v gtimeout >/dev/null 2>&1; then
+        tcmd="gtimeout {{ rest_endpoint_timeout }}"
+      fi
+      $tcmd ssh -f -N -M -S /tmp/pfsense-rest-tunnel.sock \
+          -o ConnectTimeout=10 \
+          -o BatchMode=yes \
+          -o ExitOnForwardFailure=yes \
+          -L "127.0.0.1:{{ rest_endpoint_pfsense_tunnel_port }}:{{ pf.rest_host }}:443" \
+          "{{ rest_endpoint_pfsense_ssh_user }}@{{ pf.rest_host }}"
+    executable: /bin/sh
+
+# 'pf' comes from a SOPS file and may carry an unrendered '{{ domain_name }}';
+# the regular expression renders that one reference and leaves a rendered name alone.
+- name: "Compute the effective pfSense REST API endpoint for this control node"
+  delegate_to: localhost
+  delegate_facts: true
+  become: false
+  run_once: true
+  ansible.builtin.set_fact:
+    pf_rest_api_host: >-
+      {{ '127.0.0.1' if (hostvars['localhost'].ansible_facts.os_family | d('') == 'Darwin')
+         else (pf.rest_host | regex_replace('[{][{] *domain_name *[}][}]', domain_name)) }}
+    pf_rest_api_port: >-
+      {{ rest_endpoint_pfsense_tunnel_port if (hostvars['localhost'].ansible_facts.os_family | d('') == 'Darwin')
+         else 443 }}
+    pf_rest_validate_certs: >-
+      {{ false if (hostvars['localhost'].ansible_facts.os_family | d('') == 'Darwin')
+         else true }}
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,84 @@
+---
+# Adds the accounts of 'semaphore_config_member.guests' to its project as read-only
+# members. An external (SSO) account exists only after its first sign-in, so
+# a login Semaphore does not know yet is reported, never an error.
+
+- name: "Bring members in line"
+  when: semaphore_config_member.guests | default([]) | length > 0
+  block:
+    - name: "Read projects"
+      check_mode: false
+      ansible.builtin.uri:
+        url: "{{ semaphore_config_url }}/api/projects"
+        headers: "{{ semaphore_config_headers }}"
+        validate_certs: "{{ semaphore_config_validate_certs }}"
+      register: semaphore_config_projects_live
+
+    - name: "Find the project"
+      ansible.builtin.set_fact:
+        semaphore_config_pid: >-
+          {{ semaphore_config_projects_live.json
+          | selectattr('name', 'equalto', semaphore_config_member.project)
+          | map(attribute='id') | first | default(0) }}
+
+    - name: "Skip a project that does not exist yet"
+      when: semaphore_config_pid | int == 0
+      ansible.builtin.debug:
+        msg: "project {{ semaphore_config_member.project }} does not exist yet: no member added"
+
+    - name: "Add members to the project"
+      when: semaphore_config_pid | int > 0
+      block:
+        - name: "Read users"
+          check_mode: false
+          ansible.builtin.uri:
+            url: "{{ semaphore_config_url }}/api/users"
+            headers: "{{ semaphore_config_headers }}"
+            validate_certs: "{{ semaphore_config_validate_certs }}"
+          register: semaphore_config_users_live
+
+        - name: "Read project members"
+          check_mode: false
+          ansible.builtin.uri:
+            url: "{{ semaphore_config_url }}/api/project/{{ semaphore_config_pid }}/users"
+            headers: "{{ semaphore_config_headers }}"
+            validate_certs: "{{ semaphore_config_validate_certs }}"
+          register: semaphore_config_members_live
+
+        - name: "Work out members to add"
+          ansible.builtin.set_fact:
+            semaphore_config_guest_known: >-
+              {{ semaphore_config_users_live.json
+              | selectattr('username', 'in', semaphore_config_member.guests)
+              | list }}
+            semaphore_config_guest_member_ids: >-
+              {{ semaphore_config_members_live.json | map(attribute='id') | list }}
+
+        - name: "Show membership changes"
+          ansible.builtin.debug:
+            msg: >-
+              add: {{ semaphore_config_guest_known
+              | rejectattr('id', 'in', semaphore_config_guest_member_ids)
+              | map(attribute='username') | list }};
+              not signed in yet: {{ semaphore_config_member.guests
+              | difference(semaphore_config_guest_known | map(attribute='username') | list) }}
+
+        # 409 means the account is already a member.
+        - name: "Add read-only members"
+          ansible.builtin.uri:
+            url: "{{ semaphore_config_url }}/api/project/{{ semaphore_config_pid }}/users"
+            method: POST
+            headers: "{{ semaphore_config_headers }}"
+            body_format: json
+            body:
+              user_id: "{{ item.id }}"
+              role: guest
+            status_code: [204, 409]
+            validate_certs: "{{ semaphore_config_validate_certs }}"
+          register: semaphore_config_member_added
+          changed_when: semaphore_config_member_added.status | default(0) == 204
+          loop: "{{ semaphore_config_guest_known | rejectattr('id', 'in', semaphore_config_guest_member_ids) | list }}"
+          loop_control:
+            label: "{{ item.username }}"
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,69 @@
+---
+- name: Check the REST API endpoint is given
+  ansible.builtin.include_role:
+    name: opnsense_api
+    apply:
+      tags:
+        - interfaces
+  tags:
+    - interfaces
+
+- name: Declare VLAN devices
+  ansible.builtin.include_tasks:
+    file: vlans.yml
+    apply:
+      tags:
+        - vlans
+  tags:
+    - vlans
+
+# An assignment lists only the devices that are applied.
+- name: Apply VLAN devices
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: apply
+    apply:
+      tags:
+        - vlans
+  tags:
+    - vlans
+
+- name: Declare loopback devices
+  when: opnsense_interfaces_loopbacks | length > 0
+  ansible.builtin.include_tasks:
+    file: loopbacks.yml
+    apply:
+      tags:
+        - loopbacks
+  tags:
+    - loopbacks
+
+- name: Declare assigned interfaces
+  ansible.builtin.include_tasks:
+    file: assignments.yml
+    apply:
+      tags:
+        - assignments
+  tags:
+    - assignments
+
+- name: Declare virtual addresses
+  ansible.builtin.include_tasks:
+    file: vips.yml
+    apply:
+      tags:
+        - vips
+  tags:
+    - vips
+
+- name: Declare state synchronisation
+  when: (opnsense_interfaces_hasync | length > 0) or (opnsense_interfaces_hasync_account | length > 0)
+  ansible.builtin.include_tasks:
+    file: hasync.yml
+    apply:
+      tags:
+        - hasync
+  tags:
+    - hasync
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,22 @@
+---
+galaxy_info:
+  author: maintainers
+  description: >-
+    Declares OpenVPN client instances of an OPNsense firewall, with the
+    certificate authorities and the static keys they use, through its REST
+    API.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - trixie
+  galaxy_tags:
+    - opnsense
+    - openvpn
+    - vpn
+
+dependencies:
+  - role: opnsense_api
+
+# vim: ft=yaml.ansible

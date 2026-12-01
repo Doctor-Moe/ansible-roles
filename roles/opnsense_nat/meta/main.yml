@@ -1,0 +1,21 @@
+---
+galaxy_info:
+  author: maintainers
+  description: >-
+    Declares the outbound NAT, the IPv6 prefix translation and the port
+    forwards of an OPNsense firewall through its REST API.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - trixie
+  galaxy_tags:
+    - opnsense
+    - nat
+    - firewall
+
+dependencies:
+  - role: opnsense_api
+
+# vim: ft=yaml.ansible

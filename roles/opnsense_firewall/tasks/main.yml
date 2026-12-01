@@ -1,0 +1,64 @@
+---
+- name: "Check the REST API endpoint is given"
+  ansible.builtin.assert:
+    that:
+      - opnsense_firewall_api_host | length > 0
+      - opnsense_firewall_api_key | length > 0
+      - opnsense_firewall_api_secret | length > 0
+    fail_msg: "opnsense_firewall_api_host, _api_key and _api_secret are required."
+    quiet: true
+
+- name: "Build the API base URL"
+  ansible.builtin.set_fact:
+    _opnsense_firewall_api: "https://{{ opnsense_firewall_api_host }}:{{ opnsense_firewall_api_port }}/api"
+
+- name: "Read aliases in place"
+  ansible.builtin.include_tasks:
+    file: read.yml
+    apply:
+      tags:
+        - read
+  tags:
+    - read
+
+- name: "Write declared aliases"
+  when: opnsense_firewall_manage | bool
+  ansible.builtin.include_tasks:
+    file: write-aliases.yml
+    apply:
+      tags:
+        - write-aliases
+  tags:
+    - write-aliases
+
+- name: "Declare filter rules"
+  when: opnsense_firewall_rules | length > 0
+  ansible.builtin.include_tasks:
+    file: rules.yml
+    apply:
+      tags:
+        - rules
+  tags:
+    - rules
+
+- name: "Remove legacy filter rules when asked"
+  when: opnsense_firewall_manage | bool and opnsense_firewall_remove_legacy_rules | bool
+  ansible.builtin.include_tasks:
+    file: legacy.yml
+    apply:
+      tags:
+        - legacy
+  tags:
+    - legacy
+
+- name: "Remove the rules declared absent"
+  when: opnsense_firewall_manage | bool and opnsense_firewall_rules_absent | length > 0
+  ansible.builtin.include_tasks:
+    file: absent.yml
+    apply:
+      tags:
+        - opnsense_firewall-absent
+  tags:
+    - opnsense_firewall-absent
+
+# vim: ft=yaml.ansible

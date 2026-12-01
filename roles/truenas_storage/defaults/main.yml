@@ -1,0 +1,78 @@
+---
+# The server, reached on its API over WebSocket (JSON-RPC 2.0, port 443); TrueNAS removes its REST API in 26.04.
+truenas_storage_api_host: "{{ ansible_host | default(inventory_hostname) }}"
+# An API key of a full administrator, used for the setup only.
+truenas_storage_api_key: >-
+  {{ truenas_storage_admin_api_key | mandatory('truenas_storage_admin_api_key: a TrueNAS administrator API key is needed') }}
+# The default certificate of TrueNAS is self-signed.
+truenas_storage_validate_certs: false
+
+# Nameservers of the server, up to three, in order; empty leaves them as they are.
+truenas_storage_nameservers: []
+
+# Remote syslog servers, items of host and transport (UDP, TCP or TLS); empty leaves them as they are.
+truenas_storage_syslog_servers: []
+
+# NTP servers of the server, names or addresses; empty leaves them as they are.
+truenas_storage_ntp_servers: []
+
+# Polling fields given to a server this role creates.
+truenas_storage_ntp_poll: {burst: false, iburst: true, prefer: false, minpoll: 6, maxpoll: 10}
+
+# The iSCSI service starts with the server.
+truenas_storage_iscsi_enable: true
+
+# Datasets to make, each with a space reservation so that one consumer cannot starve another: [{name, reservation, comment}].
+# The reservation is a size such as "200 GiB"; a dataset that exists has its reservation set to that value.
+truenas_storage_datasets: []
+
+# The account the Proxmox hosts use. The roles are the least-privilege set of the TrueNAS plugin for Proxmox VE
+# (iSCSI); a role applies to the whole server, not to one dataset.
+truenas_storage_account_name: pve-storage
+truenas_storage_account_comment: Proxmox VE storage plugin
+truenas_storage_privilege_name: Proxmox VE storage plugin
+truenas_storage_roles:
+  - POOL_READ
+  - DATASET_WRITE
+  - DATASET_DELETE
+  - SNAPSHOT_WRITE
+  - SNAPSHOT_DELETE
+  - SERVICE_READ
+  - SHARING_ISCSI_GLOBAL_READ
+  - SHARING_ISCSI_TARGET_READ
+  - SHARING_ISCSI_EXTENT_WRITE
+  - SHARING_ISCSI_TARGETEXTENT_WRITE
+# The API keys of that account to create when missing, one per Proxmox host so each can be revoked alone; a key is named
+# '<account>-<entry>' because names are unique on the whole server. A key is shown once, at its creation: the role
+# returns the new ones in 'truenas_storage_created_keys' ({host, key}).
+truenas_storage_api_key_names: []
+# Entries of the list above whose key is deleted and created again (a key that was exposed).
+truenas_storage_api_key_rotate: []
+# tasks_from store-keys writes each new key into this SOPS file as '<host><suffix>'; the suffix ends in 'secret' so the SOPS rule encrypts it.
+truenas_storage_secrets_file: "{{ inventory_dir }}/host_vars/{{ inventory_hostname }}.sops.yml"
+truenas_storage_secret_suffix: _api_secret
+
+# Static addresses of the interfaces (tasks_from network): [{name, addresses: [CIDR, ...]}]. The addresses in _keep (by
+# interface name) stay on top of the declared ones (a move in two steps); _timeout is the seconds the middleware waits for the
+# check-in before it reverts.
+truenas_storage_network_interfaces: []
+truenas_storage_network_keep: {}
+truenas_storage_network_timeout: 60
+
+# Addresses the iSCSI portal listens on (both families).
+truenas_storage_portal_listen: ["0.0.0.0", "::"]
+truenas_storage_portal_comment: Proxmox VE
+# The hosts allowed to log in: their initiator names (iqn...).
+truenas_storage_initiators: []
+truenas_storage_initiator_comment: Proxmox VE hosts
+# The target; the plugin finds it by its full name (the base name of the server, a colon, this name).
+truenas_storage_target_name: proxmox
+truenas_storage_target_alias: Proxmox VE
+
+# Pools made or extended from disks named by serial number: [{name, vdevs: [{type, serials}]}], type MIRROR by default.
+# A vdev already in the pool is left alone; a disk that belongs to a pool is refused.
+truenas_storage_pools: []
+# Seconds to wait for a pool job (creation, extension).
+truenas_storage_job_timeout: 900
+# Hide the calls that carry keys or change pools from the output.
+truenas_storage_no_log: true

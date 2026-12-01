@@ -1,0 +1,64 @@
+---
+- name: "Renew the token of the admin API"
+  ansible.builtin.import_tasks: token.yml
+  tags:
+    - token
+
+- name: "Find the group mapper"
+  delegate_to: localhost
+  run_once: true
+  no_log: true
+  ansible.builtin.uri:
+    url: >-
+      {{ keycloak_config_url }}/admin/realms/{{ keycloak_config_realm
+      }}/components?name=groups&parent={{
+      _keycloak_config_federation.json[0].id
+      }}&type=org.keycloak.storage.ldap.mappers.LDAPStorageMapper
+    headers:
+      Authorization: "Bearer {{ _keycloak_config_token.json.access_token }}"
+    ca_path: "{{ keycloak_config_ca_file | d(omit, true) }}"
+  register: _keycloak_config_group_mapper
+
+# Imports the directory groups; the user-to-group links are resolved
+# when each user signs in.
+- name: "Import directory groups"
+  delegate_to: localhost
+  run_once: true
+  no_log: true
+  ansible.builtin.uri:
+    url: >-
+      {{ keycloak_config_url }}/admin/realms/{{ keycloak_config_realm
+      }}/user-storage/{{ _keycloak_config_federation.json[0].id
+      }}/mappers/{{ _keycloak_config_group_mapper.json[0].id
+      }}/sync?direction=fedToKeycloak
+    method: POST
+    headers:
+      Authorization: "Bearer {{ _keycloak_config_token.json.access_token }}"
+    ca_path: "{{ keycloak_config_ca_file | d(omit, true) }}"
+    return_content: true
+  register: _keycloak_config_group_sync
+  changed_when: true
+
+- name: "Show the outcome of the import"
+  ansible.builtin.debug:
+    msg: "{{ _keycloak_config_group_sync.content | d('') }}"
+
+- name: "Look up the groups Keycloak knows after the import"
+  ansible.builtin.include_tasks:
+    file: groups-lookup.yml
+    apply:
+      tags:
+        - groups-lookup
+  tags:
+    - groups-lookup
+
+- name: "Assert every group is known after the import"
+  ansible.builtin.assert:
+    that:
+      - _keycloak_config_missing_groups | length == 0
+    fail_msg: >-
+      Groups missing from Keycloak after the import:
+      {{ _keycloak_config_missing_groups }}.
+      Check they exist in the directory, under 'keycloak_config_ldap_groups_dn'.
+
+# vim: ft=yaml.ansible

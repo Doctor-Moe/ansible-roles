@@ -1,0 +1,32 @@
+---
+# Base URL of the Warpgate web interface, with no path: https://bastion.example.org
+warpgate_config_url: ""
+warpgate_config_username: admin
+# Mandatory, no default: the password of 'warpgate_config_username'. Give it from a secret store.
+# warpgate_config_password: ""
+warpgate_config_validate_certs: true
+
+# Roles to create: [{name, description}]. Never deleted.
+warpgate_config_roles: []
+
+# Admin roles: [{name, description, permissions}], permissions being the names set to true (all others stay false). Created when missing, never changed or deleted.
+warpgate_config_admin_roles: []
+
+# Admin role grants: [{username, admin_roles}]. Only added; a user not signed in yet is skipped.
+warpgate_config_admin_grants: []
+
+# SSH targets: [{name, host, port, username, description, roles, auth, password, require_approval}]
+#   auth: PublicKey or Password ('password' is sent on creation only). roles: the complete set of allowed roles.
+#   A target that is not declared is left alone.
+warpgate_config_targets: []
+
+# HTTP targets: [{name, url, description, roles, tls_mode, verify_certificate, headers, external_host}]
+#   tls_mode: Preferred (default), Required or Disabled. verify_certificate defaults to true. headers: extra request headers, a map.
+#   Matched by name like the SSH targets; roles is the complete set of allowed roles.
+warpgate_config_http_targets: []
+
+# Users: [{username, description, roles, public_keys: [{label, key}], credential_policy}]
+#   credential_policy: {ssh: [PublicKey, Totp]}, applied only once the user holds those credentials.
+#   'roles' and 'public_keys' are only added, so grants made by hand or by SSO stay. Undeclared users are left alone.
+warpgate_config_users: []
+# vim: ft=yaml.ansible

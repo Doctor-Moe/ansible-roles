@@ -1,0 +1,30 @@
+---
+# The key and the request are made on the controller, in its temporary
+# directory: the key leaves it only inside the TrueNAS import call.
+
+# RSA 3072: ECDSA is not yet tested against the FreeIPA profile and the
+# TrueNAS import (see README.md).
+- name: "Generate the private key"
+  delegate_to: localhost
+  check_mode: false
+  no_log: true
+  community.crypto.openssl_privatekey:
+    path: "{{ _truenas_certificate_tmp.path }}/key.pem"
+    type: RSA
+    size: 3072
+    mode: "0600"
+
+# The common name is the first name; every name is a DNS name of the
+# certificate, the first one included.
+- name: "Generate the certificate signing request"
+  delegate_to: localhost
+  check_mode: false
+  no_log: true
+  community.crypto.openssl_csr:
+    path: "{{ _truenas_certificate_tmp.path }}/request.csr"
+    privatekey_path: "{{ _truenas_certificate_tmp.path }}/key.pem"
+    common_name: "{{ truenas_certificate_names[0] }}"
+    subject_alt_name: >-
+      {{ truenas_certificate_names | map('regex_replace', '^', 'DNS:') | list }}
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,23 @@
+---
+galaxy_info:
+  author: maintainers
+  description: >-
+    Declares Keycloak realm content (realm, LDAP federation, realm roles
+    mapped from directory groups, OpenID Connect clients, optionally
+    restricted to a role) in variables and brings a running Keycloak in
+    line with it.
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: EL
+      versions:
+        - "9"
+        - "10"
+  galaxy_tags:
+    - keycloak
+    - sso
+    - ldap
+
+dependencies: []
+
+# vim: ft=yaml.ansible

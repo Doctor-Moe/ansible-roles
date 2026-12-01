@@ -1,0 +1,64 @@
+---
+# defaults file for keycloak_config
+# Everything runs on the controller, against the Keycloak admin API.
+
+# --- Keycloak API ---------------------------------------------------
+# Public URL of Keycloak, e.g. "https://sso.example.com". Mandatory.
+keycloak_config_url: ""
+# Realm the administrator authenticates to, and the administrator.
+# Mandatory credentials; set the password from an encrypted file.
+keycloak_config_auth_realm: master
+keycloak_config_admin_username: ""
+keycloak_config_admin_password: ""
+# TLS is always verified. PEM file of the certificate authorities to
+# trust when the Keycloak certificate is issued by a private CA (the
+# controller's REQUESTS_CA_BUNDLE by default); empty: system roots.
+keycloak_config_ca_file: >-
+  {{ lookup('ansible.builtin.env', 'REQUESTS_CA_BUNDLE') }}
+
+# --- Realm ----------------------------------------------------------
+keycloak_config_realm: example
+keycloak_config_realm_display_name: "{{ keycloak_config_realm }}"
+# Seconds. Keycloak's own defaults: an SSO session ends after 30 minutes without
+# activity, and a login page left open that long expires.
+keycloak_config_sso_session_idle_timeout: 1800
+keycloak_config_login_timeout: 1800
+# Seconds. Keycloak's default: an SSO session ends after 10 hours whatever the activity.
+keycloak_config_sso_session_max_lifespan: 36000
+
+# --- LDAP federation (FreeIPA layout) -------------------------------
+# Skipped while 'keycloak_config_ldap_url' is empty. The federation is
+# read-only: Keycloak never writes to the directory.
+keycloak_config_ldap_name: freeipa
+# One or several ldaps:// URLs; the host names must match the
+# certificates (Keycloak checks them strictly) and the directory CA must
+# be trusted by the Keycloak host's Java.
+keycloak_config_ldap_url: []
+keycloak_config_ldap_bind_dn: ""
+keycloak_config_ldap_bind_password: ""
+keycloak_config_ldap_users_dn: ""
+keycloak_config_ldap_groups_dn: ""
+keycloak_config_ldap_vendor: rhds
+keycloak_config_ldap_uuid_attribute: ipaUniqueID
+keycloak_config_ldap_username_attribute: uid
+keycloak_config_ldap_rdn_attribute: uid
+keycloak_config_ldap_user_object_classes: inetOrgPerson, organizationalPerson
+keycloak_config_ldap_group_object_classes: groupOfNames
+# Directory e-mail addresses are not verified by a link: trust them.
+keycloak_config_ldap_trust_email: true
+# Keycloak redacts the stored bind password, so it cannot be compared:
+# 'only_indirect' sends it only when another setting changes (idempotent).
+# After rotating the password, run once with 'always'.
+keycloak_config_ldap_bind_credential_update_mode: only_indirect
+
+# --- Realm roles ----------------------------------------------------
+# Realm roles granted to the members of directory groups (nested groups
+# included): a list of {name, description, groups: [<group>, ...]}.
+keycloak_config_roles: []
+
+# --- Clients --------------------------------------------------------
+# OpenID Connect clients (confidential, authorization code flow): {client_id, name, redirect_uris, secret, require_role}.
+# With 'require_role', only members of that realm role may sign in.
+keycloak_config_clients: []
+# Clients to delete (a list of client ids), for the ones no longer declared above.
+keycloak_config_clients_absent: []

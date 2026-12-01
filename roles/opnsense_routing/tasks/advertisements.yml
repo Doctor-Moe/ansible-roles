@@ -1,0 +1,36 @@
+---
+# One entry per interface, matched on the interface it advertises on. A network whose router sends no advertisement gives its hosts no default route.
+- name: Write router advertisements
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - routing
+  tags:
+    - routing
+  vars:
+    opnsense_api_module: radvd/settings
+    opnsense_api_root: entries
+    opnsense_api_actions:
+      search: search_entry
+      get: get_entry
+      add: add_entry
+      set: set_entry
+    opnsense_api_match: [interface]
+    opnsense_api_label: interface
+    opnsense_api_apply: radvd/service/reconfigure
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for a in opnsense_routing_advertisements -%}
+      {%-   set _ = out.append({
+              'enabled': a.enabled | d(true),
+              'interface': opnsense_api_interfaces[a.interface] | d(a.interface),
+              'mode': a.mode | d('managed'),
+              'AdvRASrcAddress': a.source | d(''),
+              'dns': a.dns | d(false),
+              'nat64prefix': a.nat64prefix | d('')}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# vim: ft=yaml.ansible

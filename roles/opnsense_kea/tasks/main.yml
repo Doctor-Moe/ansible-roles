@@ -1,0 +1,64 @@
+---
+- name: "Check the REST API endpoint is given"
+  ansible.builtin.assert:
+    that:
+      - opnsense_kea_api_host | length > 0
+      - opnsense_kea_api_key | length > 0
+      - opnsense_kea_api_secret | length > 0
+    fail_msg: "opnsense_kea_api_host, _api_key and _api_secret are required."
+    quiet: true
+
+- name: "Build the API base URL"
+  ansible.builtin.set_fact:
+    _opnsense_kea_api: "https://{{ opnsense_kea_api_host }}:{{ opnsense_kea_api_port }}/api/kea"
+
+- name: "Read the DHCPv4 configuration in place"
+  ansible.builtin.include_tasks:
+    file: read.yml
+    apply:
+      tags:
+        - read
+  tags:
+    - read
+
+- name: "Write the declared configuration"
+  when: opnsense_kea_manage | bool
+  ansible.builtin.include_tasks:
+    file: write.yml
+    apply:
+      tags:
+        - write
+  tags:
+    - write
+
+- name: "Write declared reservations"
+  when: opnsense_kea_reservations | length > 0
+  ansible.builtin.include_tasks:
+    file: reservations.yml
+    apply:
+      tags:
+        - reservations
+  tags:
+    - reservations
+
+- name: "Write the declared DHCPv6 configuration"
+  when: (opnsense_kea_subnets6 + opnsense_kea_reservations6 + opnsense_kea_interfaces6) | length > 0 or opnsense_kea_enabled6 is not none
+  ansible.builtin.include_tasks:
+    file: dhcpv6.yml
+    apply:
+      tags:
+        - dhcpv6
+  tags:
+    - dhcpv6
+
+- name: "Write the declared high availability"
+  when: opnsense_kea_ha | length > 0
+  ansible.builtin.include_tasks:
+    file: ha.yml
+    apply:
+      tags:
+        - ha
+  tags:
+    - ha
+
+# vim: ft=yaml.ansible

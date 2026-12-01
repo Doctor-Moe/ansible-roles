@@ -1,0 +1,178 @@
+---
+# Imported as the certificate and its key, with no chain: the FreeIPA CA
+# is the root.
+
+- name: "Read the issued certificate"
+  no_log: true
+  community.crypto.x509_certificate_info:
+    path: "{{ _truenas_certificate_tmp.path }}/certificate.pem"
+  register: _truenas_certificate_issued
+
+- name: "Assert the issued certificate has every name"
+  no_log: true
+  ansible.builtin.assert:
+    that:
+      - >-
+        truenas_certificate_names
+        | map('regex_replace', '^', 'DNS:')
+        | reject('in', _truenas_certificate_issued.subject_alt_name)
+        | list | length == 0
+    fail_msg: >-
+      FreeIPA did not put every name in the certificate: check the
+      service principals of the names.
+    quiet: true
+
+- name: "Read the certificate and its key"
+  no_log: true
+  ansible.builtin.set_fact:
+    _truenas_certificate_pem: >-
+      {{ lookup('ansible.builtin.file',
+      _truenas_certificate_tmp.path ~ '/certificate.pem') }}
+    _truenas_certificate_key_pem: >-
+      {{ lookup('ansible.builtin.file',
+      _truenas_certificate_tmp.path ~ '/key.pem') }}
+
+# The name is unique per issuance: a renewal never replaces an imported one.
+- name: "Name the certificate after its issuance"
+  ansible.builtin.set_fact:
+    _truenas_certificate_import_name: >-
+      {{ truenas_certificate_name ~ '-'
+      ~ _truenas_certificate_issued.not_before[0:8] }}
+
+- name: "Check whether the certificate is already imported"
+  ansible.builtin.set_fact:
+    _truenas_certificate_imported: >-
+      {{ _truenas_certificate_list.result
+      | selectattr('name', 'equalto', _truenas_certificate_import_name)
+      | list | length > 0 }}
+
+- name: "Import the certificate into TrueNAS"
+  when: not _truenas_certificate_imported
+  delegate_to: localhost
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_certificate_api_host }}"
+    api_key: "{{ truenas_certificate_api_key }}"
+    validate_certs: "{{ truenas_certificate_validate_certs }}"
+    method: certificate.create
+    params:
+      - create_type: CERTIFICATE_CREATE_IMPORTED
+        name: "{{ _truenas_certificate_import_name }}"
+        certificate: "{{ _truenas_certificate_pem }}"
+        privatekey: "{{ _truenas_certificate_key_pem }}"
+    write: true
+  register: _truenas_certificate_import
+
+# certificate.create is a job when the call answers with its ID.
+- name: "Wait for the import job"
+  when:
+    - not _truenas_certificate_imported
+    - _truenas_certificate_import.result is number
+  delegate_to: localhost
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_certificate_api_host }}"
+    api_key: "{{ truenas_certificate_api_key }}"
+    validate_certs: "{{ truenas_certificate_validate_certs }}"
+    method: core.get_jobs
+    params:
+      - - ["id", "=", "{{ _truenas_certificate_import.result }}"]
+  register: _truenas_certificate_job
+  until: >-
+    _truenas_certificate_job.result | d([])
+    | selectattr('state', 'in', ['SUCCESS', 'FAILED', 'ABORTED'])
+    | list | length > 0
+  retries: 24
+  delay: 5
+
+- name: "Assert the import job succeeded"
+  when:
+    - not _truenas_certificate_imported
+    - _truenas_certificate_import.result is number
+  ansible.builtin.assert:
+    that:
+      - _truenas_certificate_job.result[0].state == 'SUCCESS'
+    fail_msg: >-
+      The import job ended in state
+      {{ _truenas_certificate_job.result[0].state }}:
+      {{ _truenas_certificate_job.result[0].error | d('no error text') }}
+    quiet: true
+
+- name: "Read the ID of the imported certificate"
+  delegate_to: localhost
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_certificate_api_host }}"
+    api_key: "{{ truenas_certificate_api_key }}"
+    validate_certs: "{{ truenas_certificate_validate_certs }}"
+    method: certificate.query
+    params:
+      - - ["name", "=", "{{ _truenas_certificate_import_name }}"]
+  register: _truenas_certificate_named
+
+- name: "Note the ID of the imported certificate"
+  ansible.builtin.set_fact:
+    _truenas_certificate_new_id: "{{ _truenas_certificate_named.result[0].id }}"
+  no_log: true
+
+- name: "Set the imported certificate as the web UI certificate"
+  when: _truenas_certificate_ui_id != _truenas_certificate_new_id
+  delegate_to: localhost
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_certificate_api_host }}"
+    api_key: "{{ truenas_certificate_api_key }}"
+    validate_certs: "{{ truenas_certificate_validate_certs }}"
+    method: system.general.update
+    params:
+      - ui_certificate: "{{ _truenas_certificate_new_id }}"
+    write: true
+  register: _truenas_certificate_ui_set
+
+# The server drops the connection while it restarts the web UI.
+- name: "Restart the web UI"
+  when: _truenas_certificate_ui_set is changed
+  delegate_to: localhost
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_certificate_api_host }}"
+    api_key: "{{ truenas_certificate_api_key }}"
+    validate_certs: "{{ truenas_certificate_validate_certs }}"
+    method: system.general.ui_restart
+    write: true
+    expect_disconnect: true
+
+# Bounded: at most 12 polls, 5 s apart, after the restart.
+- name: "Check the web UI setting after the restart"
+  when: _truenas_certificate_ui_set is changed
+  delegate_to: localhost
+  check_mode: false
+  no_log: true
+  failed_when: false
+  truenas_api:
+    host: "{{ truenas_certificate_api_host }}"
+    api_key: "{{ truenas_certificate_api_key }}"
+    validate_certs: "{{ truenas_certificate_validate_certs }}"
+    method: system.general.config
+  register: _truenas_certificate_ui_check
+  until: >-
+    _truenas_certificate_ui_check.result is defined
+    and (_truenas_certificate_ui_check.result.ui_certificate.id
+    | d(_truenas_certificate_ui_check.result.ui_certificate)
+    == _truenas_certificate_new_id)
+  retries: 12
+  delay: 5
+
+- name: "Assert the web UI uses the imported certificate"
+  when: _truenas_certificate_ui_set is changed
+  no_log: true
+  ansible.builtin.assert:
+    that:
+      - >-
+        (_truenas_certificate_ui_check.result.ui_certificate.id
+        | d(_truenas_certificate_ui_check.result.ui_certificate))
+        == _truenas_certificate_new_id
+    fail_msg: "The web UI did not switch to the imported certificate."
+    quiet: true
+
+# vim: ft=yaml.ansible

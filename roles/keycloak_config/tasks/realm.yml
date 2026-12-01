@@ -1,0 +1,14 @@
+---
+- name: "Declare the realm"
+  delegate_to: localhost
+  run_once: true
+  middleware_automation.keycloak.keycloak_realm:
+    realm: "{{ keycloak_config_realm }}"
+    id: "{{ keycloak_config_realm }}"
+    enabled: true
+    display_name: "{{ keycloak_config_realm_display_name }}"
+    sso_session_idle_timeout: "{{ keycloak_config_sso_session_idle_timeout }}"
+    access_code_lifespan_login: "{{ keycloak_config_login_timeout }}"
+    sso_session_max_lifespan: "{{ keycloak_config_sso_session_max_lifespan }}"
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,111 @@
+---
+# Aliases are matched by name: missing ones are created, differing ones corrected.
+# A type changes only for names in opnsense_firewall_alias_retype; any other type mismatch stops the run.
+- name: "Turn the declared aliases into OPNsense objects"
+  ansible.builtin.set_fact:
+    _opnsense_firewall_wanted: >-
+      {%- set kinds = {'host': 'host', 'network': 'network', 'port': 'port',
+                       'url': 'urltable', 'url_json': 'urljson',
+                       'mac': 'mac'} -%}
+      {%- set out = [] -%}
+      {%- for a in opnsense_firewall_aliases -%}
+      {%- set body = {
+            'enabled': '1', 'name': a.name, 'type': kinds[a.type],
+            'content': a.content | join('\n'),
+            'description': a.descr | default('', true),
+            'updatefreq': a.update_freq | default('', true) | string
+          } | combine(a.opnsense | default({}, true)) -%}
+      {%- set _ = out.append({'name': a.name, 'content': a.content, 'body': body}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: "Check no declared alias has another type than declared"
+  ansible.builtin.assert:
+    that: >-
+      item.name in opnsense_firewall_alias_retype
+      or (opnsense_firewall_aliases_found
+      | selectattr('name', 'equalto', item.name) | map(attribute='type')
+      | reject('equalto', item.body.type) | list | length) == 0
+    fail_msg: "Alias {{ item.name }} exists with another type than declared."
+    quiet: true
+  loop: "{{ _opnsense_firewall_wanted }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Compare with what exists"
+  ansible.builtin.set_fact:
+    _opnsense_firewall_create: >-
+      {%- set have = opnsense_firewall_aliases_found | map(attribute='name') | list -%}
+      {{ _opnsense_firewall_wanted | rejectattr('name', 'in', have) | list }}
+    _opnsense_firewall_update: >-
+      {%- set have = {} -%}
+      {%- for f in opnsense_firewall_aliases_found -%}{%- set _ = have.update({f.name: f}) -%}{%- endfor -%}
+      {%- set out = [] -%}
+      {%- for w in _opnsense_firewall_wanted if w.name in have -%}
+      {%- set f = have[w.name] -%}
+      {%- if (f.content | sort) != (w.content | sort) or f.descr != w.body.description or f.type != w.body.type -%}
+      {%- set _ = out.append(w | combine({'uuid': f.uuid})) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: "Create missing aliases"
+  when: not ansible_check_mode
+  opnsense_uri:
+    url: "{{ _opnsense_firewall_api }}/firewall/alias/add_item"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_firewall_api_key ~ ':' ~ opnsense_firewall_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_firewall_validate_certs }}"
+    body_format: json
+    body: {alias: "{{ item.body }}"}
+    status_code: 200
+    return_content: true
+  register: _opnsense_firewall_created
+  changed_when: true
+  failed_when: _opnsense_firewall_created.json.result | default('') != 'saved'
+  loop: "{{ _opnsense_firewall_create }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Correct aliases that differ"
+  when: not ansible_check_mode
+  opnsense_uri:
+    url: "{{ _opnsense_firewall_api }}/firewall/alias/set_item/{{ item.uuid }}"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_firewall_api_key ~ ':' ~ opnsense_firewall_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_firewall_validate_certs }}"
+    body_format: json
+    body: {alias: "{{ item.body }}"}
+    status_code: 200
+    return_content: true
+  register: _opnsense_firewall_corrected
+  changed_when: true
+  failed_when: _opnsense_firewall_corrected.json.result | default('') != 'saved'
+  loop: "{{ _opnsense_firewall_update }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Show what changes"
+  ansible.builtin.debug:
+    msg:
+      create: "{{ _opnsense_firewall_create | map(attribute='name') | list }}"
+      correct: "{{ _opnsense_firewall_update | map(attribute='name') | list }}"
+
+- name: "Apply alias changes"
+  when:
+    - not ansible_check_mode
+    - (_opnsense_firewall_create + _opnsense_firewall_update) | length > 0
+  opnsense_uri:
+    url: "{{ _opnsense_firewall_api }}/firewall/alias/reconfigure"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_firewall_api_key ~ ':' ~ opnsense_firewall_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_firewall_validate_certs }}"
+    body_format: json
+    body: {}
+    status_code: 200
+  changed_when: true
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,25 @@
+---
+# One try at reaching the firewall again: the control node's tunnel dies with the reboot and is opened again each time.
+- name: Open the tunnel again
+  ansible.builtin.import_role:
+    name: rest_endpoint
+    tasks_from: opnsense
+  vars:
+    rest_endpoint_timeout: 5
+
+- name: Ask the API
+  ansible.builtin.command: "curl -k -s -o /dev/null --max-time 3 -w %{http_code} https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/core/firmware/status"
+  register: _oa_probe
+  failed_when: false
+  changed_when: false
+
+- name: Note whether it answered
+  ansible.builtin.set_fact:
+    _oa_back: "{{ _oa_probe.stdout != '000' }}"
+
+- name: Wait before the next try
+  ansible.builtin.pause:
+    seconds: 2
+  when: not _oa_back
+
+# vim: ft=yaml.ansible

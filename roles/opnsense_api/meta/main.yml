@@ -1,0 +1,20 @@
+---
+galaxy_info:
+  author: maintainers
+  description: >-
+    Reads and writes collections of objects and settings of an OPNsense
+    firewall through its REST API, for the roles that declare them.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - trixie
+  galaxy_tags:
+    - opnsense
+    - firewall
+    - api
+
+dependencies: []
+
+# vim: ft=yaml.ansible

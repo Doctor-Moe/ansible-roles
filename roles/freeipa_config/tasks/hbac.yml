@@ -1,0 +1,26 @@
+---
+- name: "Ensure HBAC rules"
+  freeipa.ansible_freeipa.ipahbacrule:
+    ipaadmin_principal: "{{ freeipa_config_admin_principal }}"
+    ipaadmin_password: "{{ freeipa_config_admin_password }}"
+    name: "{{ item.name }}"
+    description: "{{ item.description | d(omit) }}"
+    usercategory: "{{ item.usercategory | d(omit) }}"
+    hostcategory: "{{ item.hostcategory | d(omit) }}"
+    servicecategory: "{{ item.servicecategory | d(omit) }}"
+    group: "{{ item.group | d(omit) }}"
+    hostgroup: "{{ item.hostgroup | d(omit) }}"
+    hbacsvc: "{{ item.hbacsvc | d(omit) }}"
+  loop: "{{ freeipa_config_hbac_rules }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Disable the built-in allow_all HBAC rule"
+  when: freeipa_config_hbac_disable_allow_all | bool
+  freeipa.ansible_freeipa.ipahbacrule:
+    ipaadmin_principal: "{{ freeipa_config_admin_principal }}"
+    ipaadmin_password: "{{ freeipa_config_admin_password }}"
+    name: allow_all
+    state: disabled
+
+# vim: ft=yaml.ansible

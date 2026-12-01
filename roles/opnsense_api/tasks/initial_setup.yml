@@ -1,0 +1,19 @@
+---
+# Dismisses the first-login wizard of a freshly installed firewall (the Abort button of the wizard page). Takes
+# opnsense_api_host, _port, _key, _secret and _validate_certs. The call is harmless on a firewall that has no wizard
+# pending, so it runs on every pass and reports no change.
+- name: Dismiss the initial setup wizard
+  when: not ansible_check_mode
+  opnsense_uri:
+    url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/core/initial_setup/abort"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}"
+    body_format: json
+    body: {}
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    timeout: 30
+  no_log: true
+  changed_when: false
+
+# vim: ft=yaml.ansible

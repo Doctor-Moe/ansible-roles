@@ -1,0 +1,112 @@
+---
+# Read-only: the service settings, the subnets and the reservations as
+# OPNsense holds them. No write happens here.
+- name: "Read DHCPv4 settings"
+  check_mode: false
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/dhcpv4/get"
+    method: GET
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    timeout: 15
+    status_code: 200
+    return_content: true
+  register: _opnsense_kea_settings_raw
+
+- name: "Read subnets"
+  check_mode: false
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/dhcpv4/search_subnet?current=1&rowCount=-1"
+    method: GET
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    timeout: 15
+    status_code: 200
+    return_content: true
+  register: _opnsense_kea_subnet_rows
+
+- name: "Read each subnet in full"
+  check_mode: false
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/dhcpv4/get_subnet/{{ item.uuid }}"
+    method: GET
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    timeout: 15
+    status_code: 200
+    return_content: true
+  register: _opnsense_kea_subnet_full
+  loop: "{{ _opnsense_kea_subnet_rows.json.rows | default([], true) }}"
+  loop_control:
+    label: "{{ item.subnet }}"
+
+- name: "Read reservations"
+  check_mode: false
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/dhcpv4/search_reservation?current=1&rowCount=-1"
+    method: GET
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    timeout: 15
+    status_code: 200
+    return_content: true
+  register: _opnsense_kea_reservation_rows
+
+# Lists come back as one comma- or newline-separated string; a multiple
+# choice (interfaces) as {key: {value, selected}}.
+- name: "Keep what was read"
+  vars:
+    _g: "{{ _opnsense_kea_settings_raw.json.dhcpv4.general | default({}, true) }}"
+  ansible.builtin.set_fact:
+    opnsense_kea_found_enabled: "{{ (_g.enabled | default('0', true) | string) == '1' }}"
+    opnsense_kea_found_interfaces: >-
+      {{ _g.interfaces | default({}, true) | dict2items
+      | selectattr('value.selected', 'in', [1, '1', true])
+      | map(attribute='key') | list }}
+    opnsense_kea_found_subnets: >-
+      {%- macro csv(v) -%}
+      {%- if v is mapping -%}
+      {%- for k, e in v.items() if (e.selected | default(0) | string) == '1' -%}{{ k }},{%- endfor -%}
+      {%- else -%}{{ v | default('', true) }}{%- endif -%}
+      {%- endmacro -%}
+      {%- set out = [] -%}
+      {%- for r in _opnsense_kea_subnet_full.results -%}
+      {%- set s = r.json.subnet4 -%}
+      {%- set o = s.option_data | default({}, true) -%}
+      {%- set _ = out.append({
+            'uuid': r.item.uuid, 'subnet': s.subnet,
+            'autocollect': (s.option_data_autocollect | default('1', true) | string),
+            'pools': s.pools | default('', true) | replace(' ', '') | replace('\n', ',') | split(',') | reject('equalto', '') | list,
+            'routers': csv(o.routers) | replace(' ', '') | split(',') | reject('equalto', '') | list,
+            'dns': csv(o.domain_name_servers) | replace(' ', '') | split(',') | reject('equalto', '') | list,
+            'domain_search': csv(o.domain_search) | replace(' ', '') | split(',') | reject('equalto', '') | list,
+            'domain_name': o.domain_name | default('', true),
+            'ntp': csv(o.ntp_servers) | replace(' ', '') | split(',') | reject('equalto', '') | list,
+            'next_server': s.next_server | default('', true),
+            'boot_file': o.boot_file_name | default('', true),
+            'lifetime': s.valid_lifetime | default('', true) | string
+          }) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: "Show subnets"
+  ansible.builtin.debug:
+    msg: "{{ opnsense_kea_found_subnets | map(attribute='subnet') | sort }}"
+
+- name: "Write the current configuration for reference"
+  when: opnsense_kea_snapshot_file | length > 0
+  ansible.builtin.copy:
+    dest: "{{ opnsense_kea_snapshot_file }}"
+    mode: "0600"
+    content: >-
+      {{ {'enabled': opnsense_kea_found_enabled,
+      'interfaces': opnsense_kea_found_interfaces,
+      'subnets': opnsense_kea_found_subnets,
+      'reservations': _opnsense_kea_reservation_rows.json.rows | default([], true)}
+      | to_nice_yaml }}
+
+# vim: ft=yaml.ansible

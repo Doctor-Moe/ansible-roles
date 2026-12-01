@@ -1,0 +1,47 @@
+---
+- name: Build declared frontends
+  ansible.builtin.set_fact:
+    _oh_frontends: >-
+      {%- set out = [] -%}
+      {%- for s in opnsense_haproxy_services -%}
+      {%-   for f in opnsense_haproxy_families
+              if f == 4 or s.vip6 is defined -%}
+      {%-     set sfx = '' if f == 4 else '-ipv6' -%}
+      {%-     set vip = s.vip4 if f == 4 else '[' ~ s.vip6 ~ ']' -%}
+      {%-     set _ = out.append({
+                'enabled': true,
+                'name': s.name ~ '-frontend' ~ sfx,
+                'description': s.name,
+                'bind': vip ~ ':' ~ s.port,
+                'mode': 'tcp',
+                'tuning_timeoutClient': s.idle_timeout | d(opnsense_haproxy_idle_timeout),
+                'defaultBackend':
+                  _oh_backend_uuid.get(s.name ~ '-backend' ~ sfx, ''),
+                'ssl_enabled': false}) -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Write frontends
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - haproxy
+  tags:
+    - haproxy
+  vars:
+    opnsense_api_module: haproxy/settings
+    opnsense_api_root: frontend
+    opnsense_api_actions:
+      search: searchFrontends
+      get: getFrontend
+      add: addFrontend
+      set: setFrontend
+    opnsense_api_match: [name]
+    opnsense_api_label: name
+    opnsense_api_apply: haproxy/service/reconfigure
+    opnsense_api_wanted: "{{ _oh_frontends }}"
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,37 @@
+---
+# Applies, once each, the endpoints that the calls of this run left pending
+# (opnsense_api_defer_apply): a service restarted twice in a row can hang.
+- name: Check the endpoint
+  ansible.builtin.include_tasks:
+    file: check.yml
+    apply:
+      tags:
+        - opnsense_api-check
+  tags:
+    - opnsense_api-check
+
+- name: Apply each pending endpoint once
+  when:
+    - opnsense_api_manage|bool
+    - opnsense_api_write | bool
+    - not ansible_check_mode
+  delegate_to: localhost
+  opnsense_uri:
+    url: >-
+      https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/{{ item }}
+    method: POST
+    headers:
+      Authorization: >-
+        Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    body_format: json
+    body: {}
+    timeout: 120
+  changed_when: true
+  loop: "{{ opnsense_api_pending | d([]) }}"
+
+- name: Forget them
+  ansible.builtin.set_fact:
+    opnsense_api_pending: []
+
+# vim: ft=yaml.ansible

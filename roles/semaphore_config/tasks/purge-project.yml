@@ -1,0 +1,65 @@
+---
+# One pass over one project ('semaphore_config_purge_project'); it goes on
+# with another pass while the previous one deleted something, since the
+# API may not return the whole history at once.
+
+- name: "Read tasks of {{ semaphore_config_purge_project.name }}"
+  check_mode: false
+  ansible.builtin.uri:
+    url: >-
+      {{ semaphore_config_url }}/api/project/{{
+      semaphore_config_purge_project.id }}/tasks
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_purge_live
+
+- name: "Select tasks to delete"
+  ansible.builtin.set_fact:
+    semaphore_config_purge_todo: >-
+      {{ semaphore_config_purge_live.json
+      | semaphore_tasks_to_purge(
+      keep_days=semaphore_config_purge_keep_days | int,
+      keep_last=semaphore_config_purge_keep_last | int,
+      ids=semaphore_config_purge_ids) }}
+
+- name: "Show what will be deleted"
+  ansible.builtin.debug:
+    msg: >-
+      {{ semaphore_config_purge_project.name }}: {{
+      semaphore_config_purge_live.json | length }} tasks read, {{
+      semaphore_config_purge_todo | length }} to delete{{
+      ' (' ~ semaphore_config_purge_todo | join(', ') ~ ')'
+      if semaphore_config_purge_todo | length > 0 else '' }}
+
+- name: "Delete tasks"
+  ansible.builtin.uri:
+    url: >-
+      {{ semaphore_config_url }}/api/project/{{
+      semaphore_config_purge_project.id }}/tasks/{{ item }}
+    method: DELETE
+    headers: "{{ semaphore_config_headers }}"
+    status_code: [204, 404]
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  changed_when: true
+  loop: "{{ semaphore_config_purge_todo }}"
+
+- name: "Count the next pass"
+  ansible.builtin.set_fact:
+    semaphore_config_purge_next: "{{ semaphore_config_purge_pass | int + 1 }}"
+
+- name: "Go on with the next pass"
+  when:
+    - not ansible_check_mode
+    - semaphore_config_purge_todo | length > 0
+    - semaphore_config_purge_pass | int < semaphore_config_purge_max_passes | int
+  vars:
+    semaphore_config_purge_pass: "{{ semaphore_config_purge_next }}"
+  ansible.builtin.include_tasks:
+    file: purge-project.yml
+    apply:
+      tags:
+        - purge-project
+  tags:
+    - purge-project
+
+# vim: ft=yaml.ansible

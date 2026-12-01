@@ -1,0 +1,30 @@
+---
+# The count response is {status, count}; 'flush' deletes every legacy filter rule and converts nothing.
+- name: "Count legacy filter rules"
+  check_mode: false
+  opnsense_uri:
+    url: "{{ _opnsense_firewall_api }}/firewall/migration/count_rules"
+    method: GET
+    headers:
+      Authorization: "Basic {{ (opnsense_firewall_api_key ~ ':' ~ opnsense_firewall_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_firewall_validate_certs }}"
+    timeout: 15
+    status_code: 200
+  register: _opnsense_firewall_legacy
+  no_log: true
+
+- name: "Remove legacy filter rules"
+  when: (_opnsense_firewall_legacy.json.count | d(0) | int) > 0
+  opnsense_uri:
+    url: "{{ _opnsense_firewall_api }}/firewall/migration/flush"
+    method: POST
+    body_format: json
+    body: {}
+    headers:
+      Authorization: "Basic {{ (opnsense_firewall_api_key ~ ':' ~ opnsense_firewall_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_firewall_validate_certs }}"
+    timeout: 30
+    status_code: 200
+  no_log: true
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,25 @@
+---
+# Deleting is explicit: only the names these lists carry are removed, users first. A removed user leaves his groups;
+# the policies of a removed group are declared absent in 'freeipa_config_pwpolicies', which runs before this file.
+- name: "Remove the users declared absent"
+  freeipa.ansible_freeipa.ipauser:
+    ipaadmin_principal: "{{ freeipa_config_admin_principal }}"
+    ipaadmin_password: "{{ freeipa_config_admin_password }}"
+    name: "{{ item }}"
+    state: absent
+  no_log: true
+  loop: "{{ freeipa_config_users_absent }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: "Remove the groups declared absent"
+  freeipa.ansible_freeipa.ipagroup:
+    ipaadmin_principal: "{{ freeipa_config_admin_principal }}"
+    ipaadmin_password: "{{ freeipa_config_admin_password }}"
+    name: "{{ item }}"
+    state: absent
+  loop: "{{ freeipa_config_groups_absent }}"
+  loop_control:
+    label: "{{ item }}"
+
+# vim: ft=yaml.ansible

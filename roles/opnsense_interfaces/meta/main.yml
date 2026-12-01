@@ -1,0 +1,22 @@
+---
+galaxy_info:
+  author: maintainers
+  description: >-
+    Declares the VLAN devices, the interface assignments with their
+    addresses and the virtual addresses (CARP, IP aliases) of an OPNsense
+    firewall through its REST API.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - trixie
+  galaxy_tags:
+    - opnsense
+    - network
+    - carp
+
+dependencies:
+  - role: opnsense_api
+
+# vim: ft=yaml.ansible

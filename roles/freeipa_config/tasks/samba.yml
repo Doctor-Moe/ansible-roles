@@ -1,0 +1,40 @@
+---
+- name: "Install the Python LDAP bindings for Samba attributes"
+  when: freeipa_config_samba_users | length > 0
+  ansible.builtin.package:
+    name: python3-ldap
+    state: present
+
+- name: "Install the Samba attributes script"
+  when: freeipa_config_samba_users | length > 0
+  ansible.builtin.copy:
+    src: samba-attrs.py
+    dest: /usr/local/sbin/freeipa-samba-attrs
+    owner: root
+    group: root
+    mode: "0750"
+  register: _freeipa_config_samba_script
+
+# The script only reads under --check, so it runs in check mode too once installed; the passwords reach it on stdin and nothing is printed.
+- name: "Ensure Samba attributes of users"
+  when:
+    - freeipa_config_samba_users | length > 0
+    - not (ansible_check_mode and _freeipa_config_samba_script is changed)
+  ansible.builtin.command:
+    argv: >-
+      {{ ['/usr/bin/python3', '/usr/local/sbin/freeipa-samba-attrs']
+      + (['--check'] if ansible_check_mode else [])
+      + (['--noexpire=' ~ freeipa_config_samba_noexpire_users | join(',')] if freeipa_config_samba_noexpire_users | length > 0 else [])
+      + freeipa_config_samba_users }}
+    stdin: >-
+      {% set seeds = {} -%}
+      {% for u in freeipa_config_samba_users -%}
+      {% set _ = seeds.update({u: freeipa_config_user_passwords.get(u, '')}) -%}
+      {% endfor -%}
+      {{ seeds | to_json }}
+  check_mode: false
+  no_log: true
+  register: _freeipa_config_samba
+  changed_when: "'change' in _freeipa_config_samba.stdout"
+
+# vim: ft=yaml.ansible

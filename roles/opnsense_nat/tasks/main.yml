@@ -1,0 +1,80 @@
+---
+- name: Check the REST API endpoint is given
+  ansible.builtin.include_role:
+    name: opnsense_api
+    apply:
+      tags:
+        - nat
+  tags:
+    - nat
+
+- name: Read interfaces
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: interfaces
+    apply:
+      tags:
+        - nat
+  tags:
+    - nat
+
+- name: Set the mode of outbound NAT
+  when: opnsense_nat_mode|length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: setting
+    apply:
+      tags:
+        - nat
+  tags:
+    - nat
+  vars:
+    opnsense_api_module: firewall/source_nat
+    opnsense_api_root: filter
+    opnsense_api_actions: {get: get, set: set}
+    opnsense_api_apply: firewall/source_nat/apply
+    opnsense_api_wanted:
+      general:
+        snat_mode: "{{ opnsense_nat_mode }}"
+
+- name: Declare outbound rules
+  when: opnsense_nat_outbound|length > 0
+  ansible.builtin.include_tasks:
+    file: outbound.yml
+    apply:
+      tags:
+        - outbound
+  tags:
+    - outbound
+
+- name: Declare the prefix translation
+  when: opnsense_nat_prefix|length > 0
+  ansible.builtin.include_tasks:
+    file: prefix.yml
+    apply:
+      tags:
+        - prefix
+  tags:
+    - prefix
+
+- name: Declare port forwards
+  when: opnsense_nat_forwards|length > 0
+  ansible.builtin.include_tasks:
+    file: forwards.yml
+    apply:
+      tags:
+        - forwards
+  tags:
+    - forwards
+
+- name: Declare NAT64
+  when: opnsense_nat_nat64|length > 0
+  ansible.builtin.include_tasks:
+    file: nat64.yml
+    apply:
+      tags:
+        - nat64
+  tags:
+    - nat64
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,20 @@
+---
+# Run against the firewall itself (no Python there, so the installer goes through the script module).
+- name: Check gateway names
+  ansible.builtin.assert:
+    that: item.gateway is match('^[A-Za-z0-9_]+$')
+    quiet: true
+  loop: "{{ opnsense_monit_gateway_checks }}"
+  loop_control:
+    label: "{{ item.gateway | d('') }}"
+  delegate_to: localhost
+
+- name: Install gateway checks
+  ansible.builtin.script: "install-gateway-check.sh {{ item.gateway }} {{ 1 if item.weekdays_only | d(false) else 0 }} {{ 1 if item.optional | d(false) else 0 }}"
+  loop: "{{ opnsense_monit_gateway_checks }}"
+  loop_control:
+    label: "{{ item.gateway }}"
+  register: opnsense_monit_gateway_installed
+  changed_when: "'CHANGED' in opnsense_monit_gateway_installed.stdout"
+
+# vim: ft=yaml.ansible

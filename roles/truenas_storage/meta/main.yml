@@ -1,0 +1,17 @@
+---
+galaxy_info:
+  author: maintainers
+  description: >-
+    Prepares a TrueNAS SCALE server to serve Proxmox VE disks over iSCSI: a least-privilege API account, the
+    iSCSI service started at boot, a portal, an initiator group and a target.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: GenericLinux
+      versions:
+        - all
+  galaxy_tags:
+    - truenas
+    - iscsi
+    - storage
+dependencies: []

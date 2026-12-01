@@ -1,0 +1,147 @@
+---
+- name: Check the REST API endpoint is given
+  ansible.builtin.include_role:
+    name: opnsense_api
+    apply:
+      tags:
+        - openvpn
+  tags:
+    - openvpn
+
+- name: Import certificate authorities
+  when: opnsense_openvpn_cas | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - openvpn
+  tags:
+    - openvpn
+  vars:
+    opnsense_api_module: trust/ca
+    opnsense_api_root: ca
+    opnsense_api_actions: {search: search, get: get, add: add, set: set}
+    opnsense_api_match: [descr]
+    opnsense_api_label: descr
+    opnsense_api_create_only: [action, crt_payload, prv_payload]
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for c in opnsense_openvpn_cas -%}
+      {%-   set _ = out.append({
+              'descr': c.descr, 'action': 'existing',
+              'crt_payload': c.crt, 'prv_payload': ''}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Create static keys
+  when: opnsense_openvpn_static_keys | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - openvpn
+  tags:
+    - openvpn
+  vars:
+    opnsense_api_module: openvpn/instances
+    opnsense_api_root: statickey
+    opnsense_api_actions:
+      search: searchStaticKey
+      get: getStaticKey
+      add: addStaticKey
+      set: setStaticKey
+    opnsense_api_match: [description]
+    opnsense_api_label: description
+    opnsense_api_no_log: true
+    opnsense_api_wanted: "{{ opnsense_openvpn_static_keys }}"
+
+- name: Look up authorities
+  when: opnsense_openvpn_instances | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: uuids
+    apply:
+      tags:
+        - openvpn
+  tags:
+    - openvpn
+  vars:
+    opnsense_api_module: trust/ca
+    opnsense_api_root: ca
+    opnsense_api_actions: {search: search, get: get, add: add, set: set}
+    opnsense_api_uuid_key: descr
+    opnsense_api_uuid_field: refid
+
+- name: Keep identifiers of authorities
+  when: opnsense_openvpn_instances | length > 0
+  ansible.builtin.set_fact:
+    _oo_ca: "{{ opnsense_api_uuids }}"
+
+- name: Look up static keys
+  when: opnsense_openvpn_instances | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: uuids
+    apply:
+      tags:
+        - openvpn
+  tags:
+    - openvpn
+  vars:
+    opnsense_api_module: openvpn/instances
+    opnsense_api_root: statickey
+    opnsense_api_actions:
+      search: searchStaticKey
+      get: getStaticKey
+      add: addStaticKey
+      set: setStaticKey
+    opnsense_api_uuid_key: description
+    opnsense_api_uuid_field: ""
+    opnsense_api_no_log: true
+
+- name: Keep identifiers of static keys
+  when: opnsense_openvpn_instances | length > 0
+  ansible.builtin.set_fact:
+    _oo_key: "{{ opnsense_api_uuids }}"
+
+# A key or an authority that is not there yet (preview) is left empty.
+- name: Write instances
+  when: opnsense_openvpn_instances | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - openvpn
+  tags:
+    - openvpn
+  vars:
+    opnsense_api_module: openvpn/instances
+    opnsense_api_root: instance
+    opnsense_api_actions: {search: search, get: get, add: add, set: set}
+    opnsense_api_match: [description]
+    opnsense_api_label: description
+    opnsense_api_apply: openvpn/service/reconfigure
+    opnsense_api_no_log: true
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for i in opnsense_openvpn_instances -%}
+      {%-   set o = i | combine({
+              'ca': _oo_ca[i.ca] | d('') if i.ca is defined else '',
+              'tls_key': _oo_key[i.tls_key] | d('')
+                         if i.tls_key is defined else ''}) -%}
+      {%-   set _ = out.append(o) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Retire instances
+  when: opnsense_openvpn_instances_absent | length > 0
+  ansible.builtin.include_tasks:
+    file: retire.yml
+    apply:
+      tags: [vpn, retire]
+  tags: [vpn, retire]
+
+# vim: ft=yaml.ansible

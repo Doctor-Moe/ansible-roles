@@ -1,0 +1,181 @@
+---
+# Subnets are matched by their CIDR. A declared subnet that is missing is
+# created; one that exists is corrected when its pools or options differ.
+- name: "Turn the declared subnets into OPNsense objects"
+  ansible.builtin.set_fact:
+    _opnsense_kea_wanted: >-
+      {%- set out = [] -%}
+      {%- for s in opnsense_kea_subnets -%}
+      {%- set pools = [] -%}
+      {%- for p in s.pools | default([], true) -%}
+      {%- set _ = pools.append(p.first ~ '-' ~ p.last) -%}
+      {%- endfor -%}
+      {%- set _ = out.append({
+            'subnet': s.subnet, 'pools': pools,
+            'routers': s.routers | default([], true),
+            'dns': s.dns | default([], true),
+            'domain_search': s.domain_search | default([], true),
+            'domain_name': s.domain_name | default('', true),
+            'ntp': s.ntp | default([], true),
+            'next_server': s.next_server | default('', true),
+            'boot_file': s.boot_file | default('', true),
+            'lifetime': s.lifetime | default('', true) | string,
+            'body': {
+              'subnet': s.subnet,
+              'pools': pools | join('\n'),
+              'next_server': s.next_server | default('', true),
+              'valid_lifetime': s.lifetime | default('', true) | string,
+              'option_data_autocollect': '0',
+              'option_data': {
+                'boot_file_name': s.boot_file | default('', true),
+                'routers': s.routers | default([], true) | join(','),
+                'domain_name_servers': s.dns | default([], true) | join(','),
+                'domain_search': s.domain_search | default([], true) | join(','),
+                'domain_name': s.domain_name | default('', true),
+                'ntp_servers': s.ntp | default([], true) | join(',')
+              }
+            }
+          }) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: "Compare with what exists"
+  ansible.builtin.set_fact:
+    _opnsense_kea_create: >-
+      {%- set have = opnsense_kea_found_subnets | map(attribute='subnet') | list -%}
+      {{ _opnsense_kea_wanted | rejectattr('subnet', 'in', have) | list }}
+    _opnsense_kea_update: >-
+      {%- set have = {} -%}
+      {%- for f in opnsense_kea_found_subnets -%}{%- set _ = have.update({f.subnet: f}) -%}{%- endfor -%}
+      {%- set out = [] -%}
+      {%- for w in _opnsense_kea_wanted if w.subnet in have -%}
+      {%- set f = have[w.subnet] -%}
+      {%- if f.autocollect != '0'
+            or (f.pools | map('lower') | sort) != (w.pools | sort)
+            or (f.routers | sort) != (w.routers | sort)
+            or (f.dns | sort) != (w.dns | sort)
+            or (f.domain_search | sort) != (w.domain_search | sort)
+            or f.domain_name != w.domain_name
+            or (f.ntp | sort) != (w.ntp | sort)
+            or f.next_server != w.next_server
+            or f.boot_file != w.boot_file
+            or (w.lifetime != '' and f.lifetime != w.lifetime) -%}
+      {%- set _ = out.append(w | combine({'uuid': f.uuid})) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+    _opnsense_kea_general: >-
+      {%- set ifs = opnsense_kea_found_interfaces + (opnsense_kea_interfaces | difference(opnsense_kea_found_interfaces)) -%}
+      {%- set on = opnsense_kea_found_enabled if opnsense_kea_enabled is none else opnsense_kea_enabled -%}
+      {%- set changed = (ifs | sort) != (opnsense_kea_found_interfaces | sort) or on != opnsense_kea_found_enabled -%}
+      {{ {'enabled': '1' if on else '0', 'interfaces': ifs | join(',')} if changed else {} }}
+
+- name: "Show how corrected subnets differ"
+  when: _opnsense_kea_update | length > 0
+  ansible.builtin.debug:
+    msg: >-
+      {%- set out = [] -%}
+      {%- for w in _opnsense_kea_update -%}
+      {%- set f = (opnsense_kea_found_subnets | selectattr('uuid', 'equalto', w.uuid) | list | first) -%}
+      {%- for k in ['autocollect', 'pools', 'routers', 'dns', 'domain_search', 'domain_name', 'ntp', 'next_server', 'boot_file', 'lifetime'] -%}
+      {%- set wv = w.get(k, '0' if k == 'autocollect' else '') -%}
+      {%- if f[k] | string != wv | string -%}{%- set _ = out.append(w.subnet ~ ' ' ~ k ~ ': have ' ~ f[k] | string ~ ', want ' ~ wv | string) -%}{%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: "Create missing subnets"
+  when: not ansible_check_mode
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/dhcpv4/add_subnet"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    body_format: json
+    body: {subnet4: "{{ item.body }}"}
+    status_code: 200
+    return_content: true
+  register: _opnsense_kea_created
+  changed_when: true
+  failed_when: _opnsense_kea_created.json.result | default('') != 'saved'
+  loop: "{{ _opnsense_kea_create }}"
+  loop_control:
+    label: "{{ item.subnet }}"
+
+- name: "Correct subnets that differ"
+  when: not ansible_check_mode
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/dhcpv4/set_subnet/{{ item.uuid }}"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    body_format: json
+    body: {subnet4: "{{ item.body }}"}
+    status_code: 200
+    return_content: true
+  register: _opnsense_kea_corrected
+  changed_when: true
+  failed_when: _opnsense_kea_corrected.json.result | default('') != 'saved'
+  loop: "{{ _opnsense_kea_update }}"
+  loop_control:
+    label: "{{ item.subnet }}"
+
+- name: "Set the service state and interfaces"
+  when:
+    - not ansible_check_mode
+    - _opnsense_kea_general | length > 0
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/dhcpv4/set"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    body_format: json
+    body: {dhcpv4: {general: "{{ _opnsense_kea_general }}"}}
+    status_code: 200
+    return_content: true
+  register: _opnsense_kea_set
+  changed_when: true
+  failed_when: _opnsense_kea_set.json.result | default('') != 'saved'
+
+- name: "Show what changes"
+  ansible.builtin.debug:
+    msg:
+      create: "{{ _opnsense_kea_create | map(attribute='subnet') | list }}"
+      correct: "{{ _opnsense_kea_update | map(attribute='subnet') | list }}"
+      service: "{{ _opnsense_kea_general }}"
+
+- name: "Apply DHCPv4 changes"
+  when:
+    - not ansible_check_mode
+    - (_opnsense_kea_create + _opnsense_kea_update) | length > 0 or _opnsense_kea_general | length > 0
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/service/reconfigure"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    body_format: json
+    body: {}
+    status_code: 200
+  changed_when: true
+
+# The automatic DHCP pass rules of a newly listed interface are written only by a filter reload; without it pf drops the requests.
+- name: "Reload firewall rules for DHCPv4 interfaces"
+  when:
+    - not ansible_check_mode
+    - _opnsense_kea_general | length > 0
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api | regex_replace('/kea$', '/firewall/filter/apply') }}"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    body_format: json
+    body: {}
+    status_code: 200
+  changed_when: true
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,14 @@
+---
+- name: "Ensure the groups exist"
+  freeipa.ansible_freeipa.ipagroup:
+    ipaadmin_principal: "{{ freeipa_config_admin_principal }}"
+    ipaadmin_password: "{{ freeipa_config_admin_password }}"
+    name: "{{ item.name }}"
+    description: "{{ item.description | d(omit) }}"
+    gid: "{{ item.gid | d(omit) }}"
+    nonposix: "{{ item.nonposix | d(omit) }}"
+  loop: "{{ freeipa_config_groups }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# vim: ft=yaml.ansible

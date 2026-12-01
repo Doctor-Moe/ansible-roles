@@ -1,0 +1,41 @@
+---
+- name: Write outbound rules
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - nat
+  tags:
+    - nat
+  vars:
+    opnsense_api_module: firewall/source_nat
+    opnsense_api_root: rule
+    opnsense_api_actions:
+      search: searchRule
+      get: getRule
+      add: addRule
+      set: setRule
+    opnsense_api_match: [description]
+    opnsense_api_label: description
+    opnsense_api_apply: firewall/source_nat/apply
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for r in opnsense_nat_outbound -%}
+      {%-   set _ = out.append({
+              'enabled': not r.disabled | d(false),
+              'sequence': loop.index,
+              'nonat': r.no_nat | d(false),
+              'interface': opnsense_api_interfaces[r.interface] | d(r.interface),
+              'ipprotocol': r.ipversion | d('inet'),
+              'protocol': r.protocol | d('any'),
+              'source_net': r.source | d('any'),
+              'destination_net': r.destination | d('any'),
+              'target': r.target | d(''),
+              'staticnatport': r.static_port | d(false),
+              'log': r.log | d(false),
+              'description': r.descr}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# vim: ft=yaml.ansible

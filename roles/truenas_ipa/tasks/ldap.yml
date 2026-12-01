@@ -1,0 +1,223 @@
+---
+- name: "Work out the wanted LDAP settings"
+  ansible.builtin.set_fact:
+    _truenas_ipa_ldap_wanted:
+      service_type: LDAP
+      server_urls: "{{ truenas_ipa_ldap_urls }}"
+      basedn: "{{ truenas_ipa_basedn }}"
+      starttls: false
+      validate_certificates: "{{ truenas_ipa_validate_certificates }}"
+      schema: "{{ truenas_ipa_ldap_schema }}"
+      search_bases:
+        base_user: "{{ truenas_ipa_ldap_user_base if truenas_ipa_ldap_user_base | length > 0 else none }}"
+        base_group: "{{ truenas_ipa_ldap_group_base if truenas_ipa_ldap_group_base | length > 0 else none }}"
+        base_netgroup: null
+
+# The password is not reported by the server: only the other settings tell
+# whether the service already matches.
+- name: "Compare with the configured service"
+  vars:
+    _current: "{{ _truenas_ipa_config.result }}"
+  ansible.builtin.set_fact:
+    _truenas_ipa_ldap_current: >-
+      {{ _current.service_type == 'LDAP' and _current.enable
+      and not _current.enable_dns_updates
+      and _current.credential.binddn | d('') == truenas_ipa_ldap_bind_dn
+      and _current.configuration.server_urls == _truenas_ipa_ldap_wanted.server_urls
+      and _current.configuration.basedn == _truenas_ipa_ldap_wanted.basedn
+      and _current.configuration.schema == _truenas_ipa_ldap_wanted.schema
+      and _current.configuration.validate_certificates == _truenas_ipa_ldap_wanted.validate_certificates
+      and (_current.configuration.search_bases.base_user | d(none)) == _truenas_ipa_ldap_wanted.search_bases.base_user
+      and (_current.configuration.search_bases.base_group | d(none)) == _truenas_ipa_ldap_wanted.search_bases.base_group
+      and not truenas_ipa_ldap_force | bool }}
+
+- name: "Read certificates"
+  when: truenas_ipa_ldap_ca | length > 0
+  delegate_to: localhost
+  check_mode: false
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_ipa_api_host }}"
+    api_key: "{{ truenas_ipa_api_key }}"
+    validate_certs: "{{ truenas_ipa_validate_certs }}"
+    method: certificate.query
+    params:
+      - [["name", "=", "{{ truenas_ipa_ldap_ca_name }}"]]
+  register: _truenas_ipa_ca_found
+
+# The middleware trusts an imported certificate that is a CA, which is what
+# a validated LDAPS connection needs.
+- name: "Import the CA"
+  when:
+    - truenas_ipa_manage | bool
+    - truenas_ipa_ldap_ca | length > 0
+    - _truenas_ipa_ca_found.result | length == 0
+    - not ansible_check_mode
+  delegate_to: localhost
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_ipa_api_host }}"
+    api_key: "{{ truenas_ipa_api_key }}"
+    validate_certs: "{{ truenas_ipa_validate_certs }}"
+    method: certificate.create
+    write: true
+    params:
+      - create_type: CERTIFICATE_CREATE_IMPORTED
+        name: "{{ truenas_ipa_ldap_ca_name }}"
+        certificate: "{{ truenas_ipa_ldap_ca }}"
+  register: _truenas_ipa_ca_import
+
+- name: "Wait for the import job"
+  when:
+    - truenas_ipa_manage | bool
+    - _truenas_ipa_ca_import is changed
+    - not ansible_check_mode
+  vars:
+    _truenas_ipa_job_id: "{{ _truenas_ipa_ca_import.result }}"
+  ansible.builtin.include_tasks:
+    file: job.yml
+    apply:
+      tags:
+        - job
+  tags:
+    - job
+
+# A certificate that is not in the trusted store does not validate LDAPS.
+- name: "Read the trust setting of the CA"
+  when:
+    - truenas_ipa_manage | bool
+    - truenas_ipa_ldap_ca | length > 0
+    - not ansible_check_mode
+  delegate_to: localhost
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_ipa_api_host }}"
+    api_key: "{{ truenas_ipa_api_key }}"
+    validate_certs: "{{ truenas_ipa_validate_certs }}"
+    method: certificate.query
+    params:
+      - [["name", "=", "{{ truenas_ipa_ldap_ca_name }}"]]
+  register: _truenas_ipa_ca_now
+
+- name: "Add the CA to the trusted store"
+  when:
+    - truenas_ipa_manage | bool
+    - truenas_ipa_ldap_ca | length > 0
+    - not ansible_check_mode
+    - not _truenas_ipa_ca_now.result[0].add_to_trusted_store | d(false)
+  delegate_to: localhost
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_ipa_api_host }}"
+    api_key: "{{ truenas_ipa_api_key }}"
+    validate_certs: "{{ truenas_ipa_validate_certs }}"
+    method: certificate.update
+    write: true
+    params:
+      - "{{ _truenas_ipa_ca_now.result[0].id }}"
+      - add_to_trusted_store: true
+  register: _truenas_ipa_ca_trust
+
+- name: "Wait for the trust job"
+  when:
+    - _truenas_ipa_ca_trust is changed
+  vars:
+    _truenas_ipa_job_id: "{{ _truenas_ipa_ca_trust.result }}"
+  ansible.builtin.include_tasks:
+    file: job.yml
+    apply:
+      tags:
+        - job
+  tags:
+    - job
+
+- name: "Assert an account is given to leave the domain"
+  when:
+    - truenas_ipa_manage | bool
+    - _truenas_ipa_config.result.service_type in ['IPA', 'ACTIVEDIRECTORY']
+  ansible.builtin.assert:
+    that:
+      - truenas_ipa_join_user | length > 0
+      - truenas_ipa_join_password | length > 0
+    fail_msg: "Leaving the domain needs truenas_ipa_join_user and truenas_ipa_join_password."
+    quiet: true
+
+# Leaving deletes the computer account and resets the configuration.
+- name: "Leave the domain"
+  when:
+    - truenas_ipa_manage | bool
+    - _truenas_ipa_config.result.service_type in ['IPA', 'ACTIVEDIRECTORY']
+    - not ansible_check_mode
+  delegate_to: localhost
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_ipa_api_host }}"
+    api_key: "{{ truenas_ipa_api_key }}"
+    validate_certs: "{{ truenas_ipa_validate_certs }}"
+    timeout: "{{ truenas_ipa_wait }}"
+    method: directoryservices.leave
+    write: true
+    params:
+      - credential:
+          credential_type: KERBEROS_USER
+          username: "{{ truenas_ipa_join_user }}"
+          password: "{{ truenas_ipa_join_password }}"
+  register: _truenas_ipa_leave
+
+- name: "Wait for the leave job"
+  when:
+    - truenas_ipa_manage | bool
+    - _truenas_ipa_leave is changed
+    - not ansible_check_mode
+  vars:
+    _truenas_ipa_job_id: "{{ _truenas_ipa_leave.result }}"
+  ansible.builtin.include_tasks:
+    file: job.yml
+    apply:
+      tags:
+        - job
+  tags:
+    - job
+
+- name: "Configure the LDAP service"
+  when:
+    - truenas_ipa_manage | bool
+    - not _truenas_ipa_ldap_current | bool
+    - not ansible_check_mode
+  delegate_to: localhost
+  no_log: true
+  truenas_api:
+    host: "{{ truenas_ipa_api_host }}"
+    api_key: "{{ truenas_ipa_api_key }}"
+    validate_certs: "{{ truenas_ipa_validate_certs }}"
+    timeout: "{{ truenas_ipa_wait }}"
+    method: directoryservices.update
+    write: true
+    params:
+      - service_type: LDAP
+        enable: true
+        enable_account_cache: true
+        enable_dns_updates: false
+        credential:
+          credential_type: LDAP_PLAIN
+          binddn: "{{ truenas_ipa_ldap_bind_dn }}"
+          bindpw: "{{ truenas_ipa_ldap_bind_password }}"
+        configuration: "{{ _truenas_ipa_ldap_wanted }}"
+  register: _truenas_ipa_ldap_update
+
+- name: "Wait for the update job"
+  when:
+    - truenas_ipa_manage | bool
+    - _truenas_ipa_ldap_update is changed
+    - not ansible_check_mode
+  vars:
+    _truenas_ipa_job_id: "{{ _truenas_ipa_ldap_update.result }}"
+  ansible.builtin.include_tasks:
+    file: job.yml
+    apply:
+      tags:
+        - job
+  tags:
+    - job
+
+# vim: ft=yaml.ansible

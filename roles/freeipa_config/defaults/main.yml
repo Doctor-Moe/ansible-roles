@@ -1,0 +1,65 @@
+---
+# defaults file for freeipa_config
+
+# FreeIPA 'admin' user. The password has no default: set it.
+freeipa_config_admin_principal: admin
+# freeipa_config_admin_password:
+
+# Directory Manager password, needed only for 'freeipa_config_sysaccounts'.
+# freeipa_config_dm_password:
+
+# LDAP URI and CA of the directory server, verified as Directory Manager. Empty: the 'host' of default.conf.
+freeipa_config_ldap_uri: ""
+freeipa_config_ca_file: /etc/ipa/ca.crt
+
+# Default domain of a new user's e-mail address; empty leaves the server's setting alone.
+freeipa_config_email_domain: ""
+
+# Entries use the options of the matching 'freeipa.ansible_freeipa'
+# module (see the README); every list is empty by default.
+freeipa_config_idranges: []
+freeipa_config_groups: []
+freeipa_config_hbac_rules: []
+freeipa_config_users: []
+# Initial passwords by user name, kept in an encrypted file so the users
+# can be declared in plain text: {alice: "...", bob: "..."}.
+freeipa_config_user_passwords: {}
+# Names of users that receive the Samba attributes an LDAP-backed SMB server reads; a password in the map above seeds the hash, otherwise it appears at the user's next password change.
+freeipa_config_samba_users: []
+# Subset of those users whose password never expires on the SMB side (flag X); an expired or never-set date otherwise forces a change at login.
+freeipa_config_samba_noexpire_users: []
+# Name of the Samba domain object an LDAP-backed SMB server reads (its workgroup); empty creates none.
+freeipa_config_samba_domain: ""
+# Password policy stored on that object; an SMB server reads a missing age as "expired", so every field is written (-1 means never).
+freeipa_config_samba_domain_policy:
+  sambaMaxPwdAge: "-1"
+  sambaMinPwdAge: "0"
+  sambaMinPwdLength: "5"
+  sambaPwdHistoryLength: "0"
+  sambaLogonToChgPwd: "0"
+  sambaLockoutThreshold: "0"
+  sambaLockoutDuration: "30"
+  sambaLockoutObservationWindow: "30"
+  sambaForceLogoff: "-1"
+  sambaRefuseMachinePwdChange: "0"
+# Entries: {name, password}.
+freeipa_config_sysaccounts: []
+# Entries: a group name plus the options of 'ipapwpolicy'; 'state: absent' removes one.
+freeipa_config_pwpolicies: []
+# Names to delete: nothing else is ever deleted.
+freeipa_config_users_absent: []
+freeipa_config_groups_absent: []
+# Objects the deletion lists refuse to name.
+freeipa_config_protected_names: [admin, admins, ipausers, editors, trust admins]
+
+# Disables the built-in 'allow_all' HBAC rule once the declared rules exist;
+# refused while no rule is declared.
+freeipa_config_hbac_disable_allow_all: false
+
+# Entry point tasks_from: only-users.yml. Users ({name, groups}) declared alone, the
+# other lists left untouched; 'absent' removes them. Their e-mail address is name@domain.
+freeipa_config_only_users: []
+freeipa_config_only_users_state: present
+freeipa_config_only_users_domain: ""
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,47 @@
+---
+# Without this, a run never touches the controller.
+ascender_config_manage: false
+
+ascender_config_url: https://ascender.example.com
+ascender_config_validate_certs: true
+# Organization that owns the registry credentials of the execution environments.
+ascender_config_ee_credential_organization: Default
+# Names of job templates to delete in whichever organization holds them (for a project that is no longer managed).
+ascender_config_templates_absent: []
+# PEM file of the CAs to trust when the controller certificate comes from a private CA (the controller's REQUESTS_CA_BUNDLE by default); empty: system roots.
+ascender_config_ca_file: "{{ lookup('ansible.builtin.env', 'REQUESTS_CA_BUNDLE') }}"
+ascender_config_admin: admin
+ascender_config_admin_password: ""
+
+# Name of an execution environment to use for projects and job templates; empty keeps the instance default.
+ascender_config_execution_environment: ""
+
+# Execution environments the controller pulls from a registry: [{name, image, pull: always|missing|never, description,
+#   credential: {name, host, username, password}}]; the credential is optional for a public image. Pulls use the name given in
+# ascender_config_execution_environment, which can name one of these.
+ascender_config_execution_environments: []
+
+# Schedules are created disabled unless this is true, so a copy never doubles the runs of another scheduler.
+ascender_config_schedules_enabled: false
+
+# Rewrite the write-only fields (credential inputs) of objects that exist; they are never returned, so they cannot be compared.
+ascender_config_rotate: false
+
+# Time zone of the cron expressions of the declared schedules.
+ascender_config_timezone: Europe/Paris
+
+# Seconds between two reads of a project that synchronises, and how many reads to allow (a first clone of 89 submodules takes about 9 minutes).
+ascender_config_sync_delay: 10
+ascender_config_sync_retries: 90
+
+# Environment variables added to the job setting of the instance, for what a credential refuses to carry (Git settings).
+ascender_config_task_env: {}
+
+# Usernames that must be system administrators. A user created by a sign-in belongs to no organization with objects, so
+# without this flag it sees none of them. The flag is only raised, never lowered.
+ascender_config_administrators: []
+
+# Example: README, Variable examples.
+ascender_config_projects: []
+
+# vim: ft=yaml.ansible

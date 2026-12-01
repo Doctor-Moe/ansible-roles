@@ -1,0 +1,45 @@
+---
+- name: Write port forwards
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - nat
+  tags:
+    - nat
+  vars:
+    opnsense_api_module: firewall/d_nat
+    opnsense_api_root: rule
+    opnsense_api_actions:
+      search: searchRule
+      get: getRule
+      add: addRule
+      set: setRule
+    opnsense_api_match: [descr]
+    opnsense_api_label: descr
+    opnsense_api_apply: firewall/d_nat/apply
+    opnsense_api_wanted: >-
+      {%- set out = [] -%}
+      {%- for r in opnsense_nat_forwards -%}
+      {%-   set _ = out.append({
+              'disabled': r.disabled | d(false),
+              'sequence': loop.index,
+              'interface': opnsense_api_interfaces[r.interface] | d(r.interface),
+              'ipprotocol': r.ipversion | d('inet'),
+              'protocol': r.protocol | d('TCP'),
+              'source': {
+                'network': r.source | d('any'),
+                'port': r.source_port | d('')},
+              'destination': {
+                'network': r.destination | d('any'),
+                'port': r.destination_port | d('')},
+              'target': r.target,
+              'local-port': r.target_port | d(r.destination_port | d('')),
+              'natreflection': r.reflection | d(''),
+              'log': r.log | d(false),
+              'descr': r.descr}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# vim: ft=yaml.ansible

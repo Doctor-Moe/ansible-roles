@@ -1,0 +1,159 @@
+---
+# Runs on the FreeIPA server. A name enters a certificate only through a service principal, which needs a host entry.
+# The names need not be in the IPA DNS zone, so the entries are forced.
+
+- name: "Create FreeIPA entries of names"
+  delegate_to: "{{ truenas_certificate_ipa_host }}"
+  become: true
+  vars:
+    # The controller's interpreter set by the play does not exist there.
+    ansible_python_interpreter: auto_silent
+  block:
+    - name: "Ensure a host entry exists for each name"
+      no_log: true
+      environment:
+        LC_ALL: C
+      freeipa.ansible_freeipa.ipahost:
+        ipaadmin_principal: "{{ truenas_certificate_ipa_principal }}"
+        ipaadmin_password: "{{ truenas_certificate_admin_password }}"
+        ipaapi_context: client
+        name: "{{ item }}"
+        force: true
+      register: _truenas_certificate_hosts
+      loop: "{{ truenas_certificate_names }}"
+
+    # Under --check a host entry that does not exist yet cannot get members.
+    - name: "Let the first host manage the other host entries"
+      when: >-
+        not ansible_check_mode or _truenas_certificate_hosts is not changed
+      no_log: true
+      environment:
+        LC_ALL: C
+      freeipa.ansible_freeipa.ipahost:
+        ipaadmin_principal: "{{ truenas_certificate_ipa_principal }}"
+        ipaadmin_password: "{{ truenas_certificate_admin_password }}"
+        ipaapi_context: client
+        name: "{{ item }}"
+        managedby_host:
+          - "{{ truenas_certificate_names[0] }}"
+        action: member
+      loop: "{{ truenas_certificate_names[1:] }}"
+
+    - name: "Ensure a service principal exists for each name"
+      no_log: true
+      environment:
+        LC_ALL: C
+      freeipa.ansible_freeipa.ipaservice:
+        ipaadmin_principal: "{{ truenas_certificate_ipa_principal }}"
+        ipaadmin_password: "{{ truenas_certificate_admin_password }}"
+        ipaapi_context: client
+        name: "HTTP/{{ item }}"
+        force: true
+      register: _truenas_certificate_principals
+      loop: "{{ truenas_certificate_names }}"
+
+    # Under --check a principal that does not exist yet cannot get members.
+    - name: "Let the first host manage the other service principals"
+      when: >-
+        not ansible_check_mode
+        or _truenas_certificate_principals is not changed
+      no_log: true
+      environment:
+        LC_ALL: C
+      freeipa.ansible_freeipa.ipaservice:
+        ipaadmin_principal: "{{ truenas_certificate_ipa_principal }}"
+        ipaadmin_password: "{{ truenas_certificate_admin_password }}"
+        ipaapi_context: client
+        name: "HTTP/{{ item }}"
+        host:
+          - "{{ truenas_certificate_names[0] }}"
+        action: member
+      loop: "{{ truenas_certificate_names[1:] }}"
+
+# The request is not made in check mode: it issues a certificate.
+- name: "Request the certificate on the FreeIPA server"
+  when: not ansible_check_mode
+  delegate_to: "{{ truenas_certificate_ipa_host }}"
+  become: true
+  vars:
+    # The controller's interpreter set by the play does not exist there.
+    ansible_python_interpreter: auto_silent
+  block:
+    - name: "Create a temporary directory on the FreeIPA server"
+      no_log: true
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: truenas-certificate-
+      register: _truenas_certificate_ipa_tmp
+
+    - name: "Copy the signing request to the FreeIPA server"
+      no_log: true
+      ansible.builtin.copy:
+        src: "{{ _truenas_certificate_tmp.path }}/request.csr"
+        dest: "{{ _truenas_certificate_ipa_tmp.path }}/request.csr"
+        mode: "0600"
+
+    - name: "Get an admin ticket in a private cache"
+      no_log: true
+      environment:
+        KRB5CCNAME: "FILE:{{ _truenas_certificate_ipa_tmp.path }}/ccache"
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - "30"
+          - kinit
+          - "{{ truenas_certificate_ipa_principal }}"
+        stdin: "{{ truenas_certificate_admin_password }}"
+      changed_when: true
+
+    - name: "Issue the certificate"
+      no_log: true
+      environment:
+        KRB5CCNAME: "FILE:{{ _truenas_certificate_ipa_tmp.path }}/ccache"
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - "120"
+          - ipa
+          - cert-request
+          - request.csr
+          - "--principal=HTTP/{{ truenas_certificate_names[0] }}"
+          - --profile-id=caIPAserviceCert
+          - --certificate-out=certificate.pem
+        chdir: "{{ _truenas_certificate_ipa_tmp.path }}"
+      changed_when: true
+
+    - name: "Fetch the certificate"
+      no_log: true
+      ansible.builtin.fetch:
+        src: "{{ _truenas_certificate_ipa_tmp.path }}/certificate.pem"
+        dest: "{{ _truenas_certificate_tmp.path }}/certificate.pem"
+        flat: true
+
+    - name: "Fetch the CA certificate"
+      no_log: true
+      ansible.builtin.fetch:
+        src: /etc/ipa/ca.crt
+        dest: "{{ _truenas_certificate_tmp.path }}/ca.crt"
+        flat: true
+
+  always:
+    - name: "Destroy the admin ticket"
+      when: _truenas_certificate_ipa_tmp is defined
+      no_log: true
+      environment:
+        KRB5CCNAME: "FILE:{{ _truenas_certificate_ipa_tmp.path }}/ccache"
+      ansible.builtin.command:
+        argv:
+          - kdestroy
+      changed_when: false
+      failed_when: false
+
+    - name: "Remove the temporary directory of the FreeIPA server"
+      when: _truenas_certificate_ipa_tmp is defined
+      no_log: true
+      ansible.builtin.file:
+        path: "{{ _truenas_certificate_ipa_tmp.path }}"
+        state: absent
+
+# vim: ft=yaml.ansible

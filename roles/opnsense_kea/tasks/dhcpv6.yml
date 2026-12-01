@@ -1,0 +1,213 @@
+---
+# The DHCPv6 service has its own state and interface list; only additions are made, as for DHCPv4.
+# It comes first: OPNsense refuses a subnet on an interface its general settings do not list.
+- name: "Read DHCPv6 settings"
+  check_mode: false
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/dhcpv6/get"
+    method: GET
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    timeout: 15
+    status_code: 200
+    return_content: true
+  register: _opnsense_kea_settings6_raw
+
+- name: "Work out the DHCPv6 service change"
+  vars:
+    _g: "{{ _opnsense_kea_settings6_raw.json.dhcpv6.general | default({}, true) }}"
+    _found_on: "{{ (_g.enabled | default('0', true) | string) == '1' }}"
+    _found_ifs: >-
+      {{ _g.interfaces | default({}, true) | dict2items
+      | selectattr('value.selected', 'in', [1, '1', true])
+      | map(attribute='key') | list }}
+  ansible.builtin.set_fact:
+    _opnsense_kea_general6: >-
+      {%- set ifs = _found_ifs + (opnsense_kea_interfaces6 | difference(_found_ifs)) -%}
+      {%- set on = _found_on if opnsense_kea_enabled6 is none else opnsense_kea_enabled6 -%}
+      {%- set changed = (ifs | sort) != (_found_ifs | sort) or on != _found_on -%}
+      {{ {'enabled': '1' if on else '0', 'interfaces': ifs | join(',')} if changed else {} }}
+
+- name: "Show the DHCPv6 service change"
+  ansible.builtin.debug:
+    msg: {service6: "{{ _opnsense_kea_general6 }}"}
+
+- name: "Set the DHCPv6 service state and interfaces"
+  when:
+    - opnsense_kea_manage | bool
+    - not ansible_check_mode
+    - _opnsense_kea_general6 | length > 0
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/dhcpv6/set"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    body_format: json
+    body: {dhcpv6: {general: "{{ _opnsense_kea_general6 }}"}}
+    status_code: 200
+    return_content: true
+  register: _opnsense_kea_set6
+  changed_when: true
+  failed_when: _opnsense_kea_set6.json.result | default('') != 'saved'
+
+- name: "Apply the DHCPv6 service change"
+  when:
+    - opnsense_kea_manage | bool
+    - not ansible_check_mode
+    - _opnsense_kea_general6 | length > 0
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/service/reconfigure"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    body_format: json
+    body: {}
+    status_code: 200
+  changed_when: true
+
+# The automatic DHCPv6 pass rules of a newly listed interface are written only by a filter reload; without it pf drops the Solicits.
+- name: "Reload firewall rules for DHCPv6 interfaces"
+  when:
+    - opnsense_kea_manage | bool
+    - not ansible_check_mode
+    - _opnsense_kea_general6 | length > 0
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api | regex_replace('/kea$', '/firewall/filter/apply') }}"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    body_format: json
+    body: {}
+    status_code: 200
+  changed_when: true
+
+- name: "Build the declared DHCPv6 subnets"
+  ansible.builtin.set_fact:
+    _opnsense_kea_sub6: >-
+      {%- set out = [] -%}
+      {%- for s in opnsense_kea_subnets6 -%}
+      {%-   set pools = [] -%}
+      {%-   for p in s.pools | d([]) -%}
+      {%-     set _ = pools.append(p.first ~ ' - ' ~ p.last) -%}
+      {%-   endfor -%}
+      {%-   set _ = out.append({
+              'subnet': s.subnet,
+              'pools': pools | join('\n'),
+              'option_data_autocollect': '0',
+              'option_data': {'dns_servers': s.dns | d([]), 'domain_search': s.domain_search | d([])},
+              'interface': s.interface | d(''),
+              'valid_lifetime': s.lifetime | d('') | string,
+              'description': s.descr | d('')}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: "Write DHCPv6 subnets"
+  when: opnsense_kea_subnets6 | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - kea
+  tags:
+    - kea
+  vars:
+    opnsense_api_host: "{{ opnsense_kea_api_host }}"
+    opnsense_api_port: "{{ opnsense_kea_api_port }}"
+    opnsense_api_key: "{{ opnsense_kea_api_key }}"
+    opnsense_api_secret: "{{ opnsense_kea_api_secret }}"
+    opnsense_api_validate_certs: "{{ opnsense_kea_validate_certs }}"
+    opnsense_api_manage: "{{ opnsense_kea_manage }}"
+    opnsense_api_module: kea/dhcpv6
+    opnsense_api_root: subnet6
+    opnsense_api_actions:
+      search: searchSubnet
+      get: getSubnet
+      add: addSubnet
+      set: setSubnet
+    opnsense_api_match: [subnet]
+    opnsense_api_label: subnet
+    opnsense_api_apply: kea/service/reconfigure
+    opnsense_api_wanted: "{{ _opnsense_kea_sub6 }}"
+
+- name: "Read DHCPv6 subnets"
+  when: opnsense_kea_reservations6 | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - kea
+  tags:
+    - kea
+  vars:
+    opnsense_api_host: "{{ opnsense_kea_api_host }}"
+    opnsense_api_port: "{{ opnsense_kea_api_port }}"
+    opnsense_api_key: "{{ opnsense_kea_api_key }}"
+    opnsense_api_secret: "{{ opnsense_kea_api_secret }}"
+    opnsense_api_validate_certs: "{{ opnsense_kea_validate_certs }}"
+    opnsense_api_manage: false
+    opnsense_api_module: kea/dhcpv6
+    opnsense_api_root: subnet6
+    opnsense_api_actions:
+      search: searchSubnet
+      get: getSubnet
+      add: addSubnet
+      set: setSubnet
+    opnsense_api_match: [subnet]
+    opnsense_api_wanted: []
+
+- name: "Build the declared DHCPv6 reservations"
+  when: opnsense_kea_reservations6 | length > 0
+  ansible.builtin.set_fact:
+    _opnsense_kea_res6: >-
+      {%- set uuids = {} -%}
+      {%- for s in opnsense_api_found -%}
+      {%-   set _ = uuids.update({s.flat.subnet: s.uuid}) -%}
+      {%- endfor -%}
+      {%- set out = [] -%}
+      {%- for r in opnsense_kea_reservations6 -%}
+      {%-   set _ = out.append({
+              'subnet': uuids.get(r.subnet, 'missing'),
+              'ip_address': r.ip,
+              'duid': r.duid | d(''),
+              'hw_address': '' if r.duid | d('') else r.mac | d('') | lower,
+              'hostname': r.hostname | d(''),
+              'description': r.descr | d('')}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: "Write DHCPv6 reservations"
+  when: opnsense_kea_reservations6 | length > 0
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - kea
+  tags:
+    - kea
+  vars:
+    opnsense_api_host: "{{ opnsense_kea_api_host }}"
+    opnsense_api_port: "{{ opnsense_kea_api_port }}"
+    opnsense_api_key: "{{ opnsense_kea_api_key }}"
+    opnsense_api_secret: "{{ opnsense_kea_api_secret }}"
+    opnsense_api_validate_certs: "{{ opnsense_kea_validate_certs }}"
+    opnsense_api_manage: "{{ opnsense_kea_manage }}"
+    opnsense_api_module: kea/dhcpv6
+    opnsense_api_root: reservation
+    opnsense_api_actions:
+      search: searchReservation
+      get: getReservation
+      add: addReservation
+      set: setReservation
+    opnsense_api_match: [subnet, ip_address]
+    opnsense_api_label: hostname
+    opnsense_api_apply: kea/service/reconfigure
+    opnsense_api_wanted: "{{ _opnsense_kea_res6 }}"
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,79 @@
+---
+- name: Check mandatory variables
+  ansible.builtin.assert:
+    that:
+      - warpgate_config_url | length > 0
+      - warpgate_config_password is defined
+    fail_msg: warpgate_config_url and warpgate_config_password must be set.
+    quiet: true
+
+- name: Sign in to the admin API
+  ansible.builtin.uri:
+    url: "{{ warpgate_config_url }}/@warpgate/api/auth/login"
+    method: POST
+    body_format: json
+    body: {username: "{{ warpgate_config_username }}", password: "{{ warpgate_config_password }}"}
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [201]
+  register: _warpgate_config_login
+  check_mode: false
+  no_log: true
+
+- name: Remember the session and the API address
+  ansible.builtin.set_fact:
+    _warpgate_config_api: "{{ warpgate_config_url }}/@warpgate/admin/api"
+    _warpgate_config_headers: {Cookie: "{{ _warpgate_config_login.cookies_string }}"}
+    _warpgate_config_changes: []
+  no_log: true
+
+- name: Read roles, targets and users
+  ansible.builtin.include_tasks:
+    file: read.yml
+    apply:
+      tags:
+        - read
+  tags:
+    - read
+
+- name: Create roles
+  ansible.builtin.include_tasks:
+    file: roles.yml
+    apply:
+      tags:
+        - warpgate_config-roles
+  tags:
+    - warpgate_config-roles
+
+- name: Create and correct targets
+  ansible.builtin.include_tasks:
+    file: targets.yml
+    apply:
+      tags:
+        - targets
+  tags:
+    - targets
+
+- name: Create users and their access
+  ansible.builtin.include_tasks:
+    file: users.yml
+    apply:
+      tags:
+        - warpgate_config-users
+  tags:
+    - warpgate_config-users
+
+- name: Create admin roles and grants
+  ansible.builtin.include_tasks:
+    file: admin-roles.yml
+    apply:
+      tags:
+        - warpgate_config-admin-roles
+  tags:
+    - warpgate_config-admin-roles
+  when: warpgate_config_admin_roles | length > 0 or warpgate_config_admin_grants | length > 0
+
+- name: Report
+  ansible.builtin.debug:
+    msg: "{{ _warpgate_config_changes if _warpgate_config_changes | length > 0 else 'Nothing to change.' }}"
+
+# vim: ft=yaml.ansible

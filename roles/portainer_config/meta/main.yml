@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: maintainers
+  description: Configure Portainer (OAuth sign-in, teams, environment access) through its API
+  license: MIT
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Debian
+      versions: [all]
+dependencies: []

@@ -1,0 +1,82 @@
+---
+# Each declared execution environment is an image the job pods pull, with the registry credential the controller turns
+# into the pull secret of the job pod. The API refuses a credential with no owner, so it belongs to one organization.
+
+- name: "Read the registry credential type"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/credential_types/?{{ {'name': 'Container Registry'} | urlencode }}"
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    return_content: true
+  register: _registry_type
+  check_mode: false
+  changed_when: false
+  no_log: true
+  when: ascender_config_execution_environments | length > 0
+
+- name: "Read the credential organization"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/organizations/?{{ {'name': ascender_config_ee_credential_organization} | urlencode }}"
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    return_content: true
+  register: _registry_org
+  check_mode: false
+  changed_when: false
+  when: ascender_config_execution_environments | length > 0
+
+- name: "Check the credential organization exists"
+  ansible.builtin.assert:
+    that: _registry_org.json.count | int == 1
+    fail_msg: "Organization {{ ascender_config_ee_credential_organization }} does not exist"
+  when: ascender_config_execution_environments | length > 0
+
+- name: "Create registry credentials"
+  ansible.builtin.include_tasks:
+    file: upsert.yml
+    apply:
+      tags:
+        - upsert
+  tags:
+    - upsert
+  vars:
+    _ep: credentials
+    _name: "{{ item.credential.name }}"
+    _lookup: {name: "{{ item.credential.name }}", credential_type: "{{ _registry_type.json.results[0].id }}", organization: "{{ _registry_org.json.results[0].id }}"}
+    _write_only: "{{ [] if ascender_config_rotate | bool else ['inputs'] }}"
+    _secret: true
+    _body:
+      description: "Pull credential of the execution environment {{ item.name }}"
+      inputs: "{{ {'host': item.credential.host, 'username': item.credential.username, 'password': item.credential.password} }}"
+  loop: "{{ ascender_config_execution_environments | selectattr('credential', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.credential.name }}"
+
+- name: "Create execution environments"
+  ansible.builtin.include_tasks:
+    file: upsert.yml
+    apply:
+      tags:
+        - upsert
+  tags:
+    - upsert
+  vars:
+    _ep: execution_environments
+    _name: "{{ item.name }}"
+    _lookup: {name: "{{ item.name }}"}
+    _body:
+      image: "{{ item.image }}"
+      pull: "{{ item.pull | default('missing') }}"
+      description: "{{ item.description | default('') }}"
+      credential: "{{ ascender_config_ids['credentials/' ~ item.credential.name] | default(none) if item.credential is defined else none }}"
+  loop: "{{ ascender_config_execution_environments }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# vim: ft=yaml.ansible

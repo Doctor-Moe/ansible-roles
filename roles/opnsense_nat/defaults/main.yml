@@ -1,0 +1,32 @@
+---
+# The connection variables are those of the role opnsense_api:
+# opnsense_api_host, _port, _key, _secret, _validate_certs and
+# opnsense_api_manage (write what is declared; off: read and report).
+
+# How outbound rules are generated: automatic, hybrid (the rules below
+# come before the automatic ones), advanced or disabled. Empty: untouched.
+opnsense_nat_mode: ""
+
+# In the lists below, an interface is an assigned interface's description; a source or destination is an address,
+# network, alias or 'any'; a port is a number, a range (1024:65535) or an alias. Each rule is identified by its description; list order is rule order.
+
+# Outbound NAT: [{interface, ipversion, protocol, source, destination,
+#   target, static_port, no_nat, log, disabled, descr}]
+#   target  the address to translate to; empty: the address of the interface
+opnsense_nat_outbound: []
+
+# IPv6 prefix translation (NPTv6): [{interface, source, destination,
+#   track, log, disabled, descr}]. 'track' is the interface whose prefix
+#   is translated to (the description of an assigned interface).
+opnsense_nat_prefix: []
+
+# Port forwards: [{interface, ipversion, protocol, source, source_port,
+#   destination, destination_port, target, target_port, reflection, log,
+#   disabled, descr}]
+opnsense_nat_forwards: []
+
+# NAT64 (the os-tayga plugin): settings of the translator, for example
+#   {enabled: true, prefix: '64:ff9b::/96', ipv4_pool: 192.0.2.0/24}. Empty: untouched.
+opnsense_nat_nat64: {}
+
+# vim: ft=yaml.ansible

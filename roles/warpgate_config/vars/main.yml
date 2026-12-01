@@ -1,0 +1,22 @@
+---
+# Boolean permissions of an admin role, as the admin API names them; a request carries every one of them.
+_warpgate_config_admin_permissions:
+  - targets_create
+  - targets_edit
+  - targets_delete
+  - users_create
+  - users_edit
+  - users_delete
+  - access_roles_create
+  - access_roles_edit
+  - access_roles_delete
+  - access_roles_assign
+  - sessions_view
+  - sessions_terminate
+  - approve_sessions
+  - recordings_view
+  - tickets_create
+  - tickets_delete
+  - config_edit
+  - admin_roles_manage
+  - ticket_requests_manage

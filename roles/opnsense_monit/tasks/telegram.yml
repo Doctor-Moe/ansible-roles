@@ -1,0 +1,37 @@
+---
+# Run against the firewall itself. It has no Python, so the files go through the script module; the installer holds the token in a 0600 local file removed at once.
+- name: Install the Telegram relay
+  block:
+    - name: Create the local installer file
+      delegate_to: localhost
+      check_mode: false
+      no_log: true
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .sh
+      register: opnsense_monit_installer
+
+    - name: Write the installer
+      delegate_to: localhost
+      check_mode: false
+      no_log: true
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.template', 'install-telegram.sh.j2') }}"
+        dest: "{{ opnsense_monit_installer.path }}"
+        mode: "0600"
+
+    - name: Run the installer
+      ansible.builtin.script: "{{ opnsense_monit_installer.path }}"
+      register: opnsense_monit_installed
+      changed_when: "'CHANGED' in opnsense_monit_installed.stdout"
+  always:
+    - name: Remove the local installer
+      delegate_to: localhost
+      check_mode: false
+      no_log: true
+      ansible.builtin.file:
+        path: "{{ opnsense_monit_installer.path }}"
+        state: absent
+      when: opnsense_monit_installer.path is defined
+
+# vim: ft=yaml.ansible

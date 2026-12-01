@@ -1,0 +1,84 @@
+---
+- name: "Read the portals, initiator groups and targets"
+  delegate_to: localhost
+  check_mode: false
+  truenas_api:
+    method: "iscsi.{{ item }}.query"
+  register: _truenas_storage_iscsi_read
+  loop: [portal, initiator, target]
+
+- name: "Note what exists"
+  ansible.builtin.set_fact:
+    _truenas_storage_portal: >-
+      {{ _truenas_storage_iscsi_read.results[0].result
+      | selectattr('comment', 'equalto', truenas_storage_portal_comment) | first | default({}, true) }}
+    _truenas_storage_initiator: >-
+      {{ _truenas_storage_iscsi_read.results[1].result
+      | selectattr('comment', 'equalto', truenas_storage_initiator_comment) | first | default({}, true) }}
+    _truenas_storage_target: >-
+      {{ _truenas_storage_iscsi_read.results[2].result
+      | selectattr('name', 'equalto', truenas_storage_target_name) | first | default({}, true) }}
+
+- name: "Create the portal"
+  when: _truenas_storage_portal | length == 0 and not ansible_check_mode
+  delegate_to: localhost
+  truenas_api:
+    method: iscsi.portal.create
+    params:
+      - comment: "{{ truenas_storage_portal_comment }}"
+        listen: "{{ truenas_storage_portal_listen | map('community.general.dict_kv', 'ip') | list }}"
+    write: true
+  register: _truenas_storage_portal_created
+
+- name: "Bring addresses of the portal to the wanted list"
+  when:
+    - _truenas_storage_portal | length > 0
+    - (_truenas_storage_portal.listen | map(attribute='ip') | sort) != (truenas_storage_portal_listen | sort)
+    - not ansible_check_mode
+  delegate_to: localhost
+  truenas_api:
+    method: iscsi.portal.update
+    params:
+      - "{{ _truenas_storage_portal.id }}"
+      - listen: "{{ truenas_storage_portal_listen | map('community.general.dict_kv', 'ip') | list }}"
+    write: true
+
+- name: "Create the initiator group"
+  when: _truenas_storage_initiator | length == 0 and not ansible_check_mode
+  delegate_to: localhost
+  truenas_api:
+    method: iscsi.initiator.create
+    params:
+      - comment: "{{ truenas_storage_initiator_comment }}"
+        initiators: "{{ truenas_storage_initiators }}"
+    write: true
+  register: _truenas_storage_initiator_created
+
+- name: "Bring initiators of the group to the wanted list"
+  when:
+    - _truenas_storage_initiator | length > 0
+    - (_truenas_storage_initiator.initiators | sort) != (truenas_storage_initiators | sort)
+    - not ansible_check_mode
+  delegate_to: localhost
+  truenas_api:
+    method: iscsi.initiator.update
+    params:
+      - "{{ _truenas_storage_initiator.id }}"
+      - initiators: "{{ truenas_storage_initiators }}"
+    write: true
+
+- name: "Create the target"
+  when: _truenas_storage_target | length == 0 and not ansible_check_mode
+  delegate_to: localhost
+  truenas_api:
+    method: iscsi.target.create
+    params:
+      - name: "{{ truenas_storage_target_name }}"
+        alias: "{{ truenas_storage_target_alias }}"
+        mode: ISCSI
+        groups:
+          - portal: "{{ _truenas_storage_portal.id | default(_truenas_storage_portal_created.result.id | default(0)) }}"
+            initiator: "{{ _truenas_storage_initiator.id | default(_truenas_storage_initiator_created.result.id | default(0)) }}"
+            authmethod: NONE
+            auth: null
+    write: true

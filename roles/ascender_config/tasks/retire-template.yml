@@ -1,0 +1,29 @@
+---
+- name: "Find the template {{ ascender_retired_name }}"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/job_templates/?{{ {'name': ascender_retired_name} | urlencode }}"
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    return_content: true
+  register: _jt_retired
+  check_mode: false
+  changed_when: false
+  no_log: true
+
+- name: "Delete the template {{ ascender_retired_name }}"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/job_templates/{{ item.id }}/"
+    method: DELETE
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    status_code: 204
+  loop: "{{ _jt_retired.json.results }}"
+  loop_control:
+    label: "{{ item.name }} ({{ item.id }})"
+  changed_when: true

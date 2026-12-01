@@ -1,0 +1,22 @@
+---
+galaxy_info:
+  author: maintainers
+  description: >-
+    Declares the settings, access lists, host overrides and query
+    forwarding of the Unbound resolver of an OPNsense firewall through its
+    REST API.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - trixie
+  galaxy_tags:
+    - opnsense
+    - dns
+    - unbound
+
+dependencies:
+  - role: opnsense_api
+
+# vim: ft=yaml.ansible

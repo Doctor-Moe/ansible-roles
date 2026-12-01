@@ -1,0 +1,15 @@
+---
+- name: "Ensure the local ID ranges"
+  freeipa.ansible_freeipa.ipaidrange:
+    ipaadmin_principal: "{{ freeipa_config_admin_principal }}"
+    ipaadmin_password: "{{ freeipa_config_admin_password }}"
+    name: "{{ item.name }}"
+    base_id: "{{ item.base_id }}"
+    range_size: "{{ item.range_size }}"
+    rid_base: "{{ item.rid_base }}"
+    secondary_rid_base: "{{ item.secondary_rid_base }}"
+  loop: "{{ freeipa_config_idranges }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# vim: ft=yaml.ansible

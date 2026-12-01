@@ -1,0 +1,22 @@
+---
+galaxy_info:
+  author: maintainers
+  description: >-
+    Declares Semaphore UI projects (keys, repositories, inventories,
+    variable groups, task templates and their survey variables) and brings
+    a running Semaphore to match, through its API.
+  company: false
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - all
+    - name: EL
+      versions:
+        - all
+  galaxy_tags: []
+
+dependencies: []
+
+# vim: ft=yaml.ansible

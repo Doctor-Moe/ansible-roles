@@ -1,0 +1,97 @@
+---
+# Schedules of the task templates: {name, cron, active, message}. Created when missing, brought in line otherwise.
+# Undeclared schedules are left alone; one is deleted only when declared with 'state: absent'. A schedule runs its template
+# with the template's own Limit and arguments, so a scheduled template carries the Limit it needs. 'active' defaults to false.
+
+- name: "Read schedules"
+  check_mode: false
+  when: semaphore_config_pid | int > 0
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/schedules"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_sched_raw
+
+- name: "Read each schedule that exists, for its message"
+  check_mode: false
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/schedules/{{ item.id }}"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  loop: "{{ semaphore_config_sched_raw.json | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: semaphore_config_sched_each
+
+- name: "Index schedules"
+  ansible.builtin.set_fact:
+    semaphore_config_sched_live: >-
+      {{ semaphore_config_sched_each.results | map(attribute='json') | list | semaphore_by_name }}
+    semaphore_config_sched_plan: []
+
+- name: "Compare schedules"
+  vars:
+    live: "{{ semaphore_config_sched_live[item.1.name] | default({}) }}"
+    tpl_id: "{{ (semaphore_config_tpls_live[item.0.name] | default({})).id | default(0) }}"
+    differs: >-
+      {{ ([] if live.template_id | default(0) == tpl_id | int else ['template'])
+      + ([] if live.cron_format | default('') == item.1.cron else ['cron'])
+      + ([] if live.active | default(false) == (item.1.active | default(false) | bool) else ['active'])
+      + ([] if (live.task_params | default({})).message | default('') == item.1.message | default('') else ['message']) }}
+    op: >-
+      {%- if item.1.state | default('present') == 'absent' -%}
+      {{ 'delete' if item.1.name in semaphore_config_sched_live else 'none' }}
+      {%- elif item.1.name not in semaphore_config_sched_live -%}create
+      {%- else -%}{{ 'update' if differs | length > 0 else 'none' }}
+      {%- endif -%}
+  when: op != 'none'
+  ansible.builtin.set_fact:
+    semaphore_config_sched_plan: >-
+      {{ semaphore_config_sched_plan + [{
+      'op': op, 'tpl': item.0, 'item': item.1,
+      'line': 'schedule ' ~ item.1.name ~ ' of ' ~ item.0.name ~ ': ' ~ op
+      ~ (' (' ~ differs | join(', ') ~ ')' if op == 'update' else '')}] }}
+  loop: "{{ semaphore_config_project.templates | default([]) | selectattr('schedules', 'defined') | subelements('schedules') }}"
+  loop_control:
+    label: "{{ item.1.name }}"
+
+- name: "Show what will change in schedules"
+  ansible.builtin.debug:
+    msg: "{{ semaphore_config_sched_plan | map(attribute='line') | list or ['nothing to change'] }}"
+
+- name: "Delete the schedules declared absent"
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/schedules/{{ semaphore_config_sched_live[item.item.name].id }}"
+    method: DELETE
+    headers: "{{ semaphore_config_headers }}"
+    status_code: [200, 204]
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  changed_when: true
+  loop: "{{ semaphore_config_sched_plan | selectattr('op', 'equalto', 'delete') | list }}"
+  loop_control:
+    label: "{{ item.line }}"
+
+- name: "Create or update schedules"
+  vars:
+    live: "{{ semaphore_config_sched_live[item.item.name] | default({}) }}"
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/schedules{{ '/' ~ live.id if item.op == 'update' else '' }}"
+    method: "{{ 'PUT' if item.op == 'update' else 'POST' }}"
+    headers: "{{ semaphore_config_headers }}"
+    body_format: json
+    body: >-
+      {{ ({'id': live.id} if item.op == 'update' else {}) | combine({
+      'project_id': semaphore_config_pid | int,
+      'template_id': semaphore_config_tpls_live[item.tpl.name].id,
+      'name': item.item.name,
+      'cron_format': item.item.cron,
+      'active': item.item.active | default(false) | bool,
+      'task_params': {'message': item.item.message | default('')}}) }}
+    status_code: [200, 201, 204]
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  changed_when: true
+  loop: "{{ semaphore_config_sched_plan | rejectattr('op', 'equalto', 'delete') | list }}"
+  loop_control:
+    label: "{{ item.line }}"
+
+# vim: ft=yaml.ansible

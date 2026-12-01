@@ -1,0 +1,36 @@
+---
+# The controller forbids ANSIBLE_* variables in credentials; every job gets them from its job settings, merged with the ones already there.
+
+- name: "Read job settings"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/settings/jobs/"
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    return_content: true
+  register: _job_settings
+  check_mode: false
+  changed_when: false
+  no_log: true
+
+- name: "Set Ansible variables of every job"
+  ansible.builtin.uri:
+    url: "{{ ascender_config_url }}/api/v2/settings/jobs/"
+    method: PATCH
+    url_username: "{{ ascender_config_admin }}"
+    url_password: "{{ ascender_config_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ ascender_config_validate_certs }}"
+    ca_path: "{{ ascender_config_ca_file | d(omit, true) }}"
+    body_format: json
+    body: "{{ {'AWX_TASK_ENV': _job_settings.json.AWX_TASK_ENV | combine(_wanted_env)} }}"
+    status_code: 200
+  vars:
+    _wanted_env: "{{ ascender_config_projects | ascender_ansible_env | combine(ascender_config_task_env) }}"
+  changed_when: true
+  when: _job_settings.json.AWX_TASK_ENV | combine(_wanted_env) != _job_settings.json.AWX_TASK_ENV
+  no_log: true
+
+# vim: ft=yaml.ansible

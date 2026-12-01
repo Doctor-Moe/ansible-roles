@@ -1,0 +1,75 @@
+---
+# Task templates, inventories and repositories no longer declared are always listed, and deleted only with 'semaphore_config_prune: true'.
+# Templates go first: a template keeps its inventory and repository in use.
+
+- name: "Find what the declaration no longer names"
+  ansible.builtin.set_fact:
+    semaphore_config_orphans:
+      templates: >-
+        {{ semaphore_config_tpls_live | dict2items
+        | rejectattr('key', 'in', semaphore_config_project.templates | default([])
+        | map(attribute='name') | list) | list }}
+      inventories: >-
+        {{ semaphore_config_invs_live | dict2items
+        | rejectattr('key', 'in', semaphore_config_project.inventories | default([])
+        | map(attribute='name') | list) | list }}
+      repositories: >-
+        {{ semaphore_config_repos_live | dict2items
+        | rejectattr('key', 'in', semaphore_config_project.repositories | default([])
+        | map(attribute='name') | list) | list }}
+
+- name: "Show what the declaration no longer names"
+  vars:
+    suffix: >-
+      {{ ': not declared, deleted' if semaphore_config_prune | bool
+      else ': not declared, left in place (semaphore_config_prune=true deletes it)' }}
+  ansible.builtin.debug:
+    msg: >-
+      {{ (semaphore_config_orphans.templates | map(attribute='key')
+      | map('regex_replace', '^(.*)$', 'task template \1' ~ suffix) | list)
+      + (semaphore_config_orphans.inventories | map(attribute='key')
+      | map('regex_replace', '^(.*)$', 'inventory \1' ~ suffix) | list)
+      + (semaphore_config_orphans.repositories | map(attribute='key')
+      | map('regex_replace', '^(.*)$', 'repository \1' ~ suffix) | list)
+      or ['nothing outside the declaration'] }}
+
+- name: "Delete task templates that are not declared"
+  when: semaphore_config_prune | bool
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/templates/{{ item.value.id }}"
+    method: DELETE
+    headers: "{{ semaphore_config_headers }}"
+    status_code: [204]
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  changed_when: true
+  loop: "{{ semaphore_config_orphans.templates }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: "Delete inventories that are not declared"
+  when: semaphore_config_prune | bool
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/inventory/{{ item.value.id }}"
+    method: DELETE
+    headers: "{{ semaphore_config_headers }}"
+    status_code: [204]
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  changed_when: true
+  loop: "{{ semaphore_config_orphans.inventories }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: "Delete repositories that are not declared"
+  when: semaphore_config_prune | bool
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/repositories/{{ item.value.id }}"
+    method: DELETE
+    headers: "{{ semaphore_config_headers }}"
+    status_code: [204]
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  changed_when: true
+  loop: "{{ semaphore_config_orphans.repositories }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+# vim: ft=yaml.ansible

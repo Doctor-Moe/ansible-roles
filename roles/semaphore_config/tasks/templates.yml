@@ -1,0 +1,168 @@
+---
+# Task templates of the project: created when missing, brought in line
+# with the declaration otherwise. Fields the declaration does not cover
+# keep their value.
+
+- name: "Read task templates"
+  check_mode: false
+  when: semaphore_config_pid | int > 0
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/templates"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_tpls_raw
+
+- name: "Index task templates"
+  ansible.builtin.set_fact:
+    semaphore_config_tpls_live: >-
+      {{ semaphore_config_tpls_raw.json | default([]) | semaphore_by_name }}
+    semaphore_config_plan: []
+
+- name: "Compare task templates"
+  vars:
+    live: "{{ semaphore_config_tpls_live[item.name] | default({}) }}"
+    repo_id: >-
+      {{ (semaphore_config_repos_live[item.repository] | default({})).id
+      | default(0) }}
+    inv_id: >-
+      {{ (semaphore_config_invs_live[item.inventory] | default({})).id
+      | default(0) }}
+    env_ids: >-
+      {{ item.environments | default([])
+      | semaphore_ids(semaphore_config_envs_live) }}
+    differs: >-
+      {{ ([] if live.playbook | default('') == item.playbook
+      else ['playbook'])
+      + ([] if live.description | default('') == item.description
+      | default('') else ['description'])
+      + ([] if repo_id | int == 0
+      or live.repository_id | default(0) == repo_id else ['repository'])
+      + ([] if inv_id | int == 0
+      or live.inventory_id | default(0) == inv_id else ['inventory'])
+      + ([] if env_ids | length != item.environments | default([]) | length
+      or (live.environment_ids | default([]) | sort) == (env_ids | sort)
+      else ['variable groups'])
+      + ([] if (live.survey_vars | default([]) | semaphore_survey)
+      == (item.survey | default([]) | semaphore_survey)
+      else ['survey variables'])
+      + (item | semaphore_template_diff(live)) }}
+    op: >-
+      {{ 'create' if item.name not in semaphore_config_tpls_live
+      else ('update' if differs | length > 0 else 'none') }}
+  when: op != 'none'
+  ansible.builtin.set_fact:
+    semaphore_config_plan: >-
+      {{ semaphore_config_plan + [{
+      'op': op, 'item': item,
+      'line': 'task template ' ~ item.name ~ ': ' ~ op
+      ~ (' [existing: ' ~ (semaphore_config_tpls_live | list | join(', ') or 'none') ~ ']' if op == 'create' else '')
+      ~ (' (' ~ differs | join(', ') ~ ')' if op == 'update' else '')}] }}
+  loop: "{{ semaphore_config_project.templates | default([]) | rejectattr('state', 'defined') | list
+    + (semaphore_config_project.templates | default([]) | selectattr('state', 'defined') | rejectattr('state', 'eq', 'absent') | list) }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Plan the deletion of templates declared absent"
+  ansible.builtin.set_fact:
+    semaphore_config_plan: "{{ semaphore_config_plan + [{'op': 'delete', 'item': item, 'line': 'task template ' ~ item.name ~ ': delete'}] }}"
+  loop: "{{ semaphore_config_project.templates | default([]) | selectattr('state', 'defined') | selectattr('state', 'eq', 'absent') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.name in semaphore_config_tpls_live
+
+- name: "Show what will change in task templates"
+  ansible.builtin.debug:
+    msg: >-
+      {{ semaphore_config_plan | map(attribute='line') | list
+      or ['nothing to change'] }}
+
+- name: "Create or update task templates"
+  vars:
+    live: "{{ semaphore_config_tpls_live[item.item.name] | default({}) }}"
+    repo_id: >-
+      {{ (semaphore_config_repos_live[item.item.repository]
+      | default({})).id | default(0) }}
+    inv_id: >-
+      {{ (semaphore_config_invs_live[item.item.inventory]
+      | default({})).id | default(0) }}
+    env_ids: >-
+      {{ item.item.environments | default([])
+      | semaphore_ids(semaphore_config_envs_live) }}
+  ansible.builtin.uri:
+    url: >-
+      {{ semaphore_config_api }}/templates{{
+      '/' ~ live.id if item.op == 'update' else '' }}
+    method: "{{ 'PUT' if item.op == 'update' else 'POST' }}"
+    headers: "{{ semaphore_config_headers }}"
+    body_format: json
+    body: >-
+      {{ live | combine({
+      'project_id': semaphore_config_pid | int,
+      'name': item.item.name,
+      'app': item.item.app | default('ansible'),
+      'playbook': item.item.playbook,
+      'description': item.item.description | default(''),
+      'repository_id': repo_id | int,
+      'inventory_id': inv_id | int,
+      'environment_id': env_ids | first | default(none),
+      'environment_ids': env_ids,
+      'survey_vars': item.item.survey | default([]) | semaphore_survey})
+      | combine(item.item | semaphore_template_options(live)) }}
+    status_code: [201, 204]
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  changed_when: true
+  loop: "{{ semaphore_config_plan | rejectattr('op', 'eq', 'delete') | list }}"
+  loop_control:
+    label: "{{ item.line }}"
+
+- name: "Delete task templates declared absent"
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/templates/{{ semaphore_config_tpls_live[item.item.name].id }}"
+    method: DELETE
+    headers: "{{ semaphore_config_headers }}"
+    status_code: [204]
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  changed_when: true
+  loop: "{{ semaphore_config_plan | selectattr('op', 'eq', 'delete') | list }}"
+  loop_control:
+    label: "{{ item.line }}"
+
+# Later stages look templates up by name.
+- name: "Read the task templates again"
+  check_mode: false
+  when: semaphore_config_pid | int > 0
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_api }}/templates"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_tpls_raw
+
+- name: "Index the task templates again"
+  ansible.builtin.set_fact:
+    semaphore_config_tpls_live: >-
+      {{ semaphore_config_tpls_raw.json | default([]) | semaphore_by_name }}
+
+# Where a run puts its clone is named after these identifiers
+# (project_<project>/repository_<repository>_template_<template>): kept for
+# whoever configures something per template.
+- name: "Remember identifiers of templates"
+  ansible.builtin.set_fact:
+    semaphore_config_template_ids: >-
+      {{ semaphore_config_template_ids | default([]) + [{
+      'project': semaphore_config_project.name,
+      'project_id': semaphore_config_pid | int,
+      'name': item.name,
+      'template_id': semaphore_config_tpls_live[item.name].id,
+      'repository': item.repository,
+      'repository_id': semaphore_config_repos_live[item.repository].id,
+      'playbook': item.playbook}] }}
+  loop: "{{ semaphore_config_project.templates | default([])
+    | selectattr('repository', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: >-
+    semaphore_config_pid | int > 0
+    and item.name in semaphore_config_tpls_live
+    and item.repository in semaphore_config_repos_live
+
+# vim: ft=yaml.ansible

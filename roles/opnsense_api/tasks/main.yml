@@ -1,0 +1,5 @@
+---
+# A role that lists this one as a dependency only needs its filter plugins: nothing runs here.
+# The task files are called with tasks_from (grid, setting, apply, reboot, interfaces, uuids).
+
+# vim: ft=yaml.ansible

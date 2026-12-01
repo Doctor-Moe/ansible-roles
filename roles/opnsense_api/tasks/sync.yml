@@ -1,0 +1,20 @@
+---
+# Sends the configuration to the backup of the pair. An API write does not trigger the XMLRPC synchronisation, so a
+# change made through the API stays on the primary until this runs. Takes opnsense_api_host, _port, _key, _secret and _validate_certs.
+- name: Synchronise the configuration to the backup
+  when: not ansible_check_mode
+  opnsense_uri:
+    url: "https://{{ opnsense_api_host }}:{{ opnsense_api_port }}/api/core/hasync_status/start"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_api_key ~ ':' ~ opnsense_api_secret) | b64encode }}"
+    body_format: json
+    body: {}
+    validate_certs: "{{ opnsense_api_validate_certs }}"
+    timeout: 300
+    return_content: true
+  register: _oa_sync
+  no_log: true
+  failed_when: _oa_sync.status | d(0) != 200
+
+# vim: ft=yaml.ansible

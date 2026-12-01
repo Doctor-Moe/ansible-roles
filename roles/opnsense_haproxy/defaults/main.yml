@@ -1,0 +1,22 @@
+---
+# The connection variables are those of the role opnsense_api:
+# opnsense_api_host, _port, _key, _secret, _validate_certs and
+# opnsense_api_manage (write what is declared; off: read and report).
+
+# Services in a provider-neutral shape: [{name, port, member_port, vip4, vip6, members, balance, health}].
+# The virtual address must exist on the firewall. See the README, "Variables".
+opnsense_haproxy_services: []
+
+# Address families written: [4, 6] or [4].
+opnsense_haproxy_families: [4, 6]
+
+# Idle timeout of every frontend and backend; the proxy default of 30 s closes idle database and LDAP connections.
+opnsense_haproxy_idle_timeout: 1h
+
+# The service runs only on the node that holds the addresses it listens on; a node that does not hold them stays off.
+opnsense_haproxy_enabled: false
+
+# Authority that the health checks speaking TLS verify members against: {descr, crt}.
+opnsense_haproxy_ca: {}
+
+# vim: ft=yaml.ansible

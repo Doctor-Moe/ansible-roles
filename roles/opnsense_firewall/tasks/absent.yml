@@ -1,0 +1,49 @@
+---
+# Rules are found by description, deleted by identifier; the change is applied by the shared deferred apply.
+- name: "Find the rules declared absent"
+  check_mode: false
+  opnsense_uri:
+    url: "{{ _opnsense_firewall_api }}/firewall/filter/searchRule?rowCount=5000"
+    method: GET
+    headers:
+      Authorization: "Basic {{ (opnsense_firewall_api_key ~ ':' ~ opnsense_firewall_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_firewall_validate_certs }}"
+    timeout: 60
+    status_code: 200
+  register: _opnsense_firewall_present
+  no_log: true
+
+- name: "Delete the rules declared absent"
+  when: not ansible_check_mode
+  opnsense_uri:
+    url: "{{ _opnsense_firewall_api }}/firewall/filter/delRule/{{ item.uuid }}"
+    method: POST
+    body_format: json
+    body: {}
+    headers:
+      Authorization: "Basic {{ (opnsense_firewall_api_key ~ ':' ~ opnsense_firewall_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_firewall_validate_certs }}"
+    timeout: 30
+    status_code: 200
+  loop: "{{ _opnsense_firewall_present.json.rows | selectattr('description', 'in', opnsense_firewall_rules_absent) | list }}"
+  loop_control:
+    label: "{{ item.description }}"
+  register: _opnsense_firewall_deleted
+  no_log: true
+
+# A deleted rule stays loaded in the packet filter until it is reloaded; the shared deferred apply does not know about this deletion.
+- name: "Reload the filter after a deletion"
+  when: not ansible_check_mode and (_opnsense_firewall_deleted.results | d([]) | length) > 0
+  opnsense_uri:
+    url: "{{ _opnsense_firewall_api }}/firewall/filter/apply"
+    method: POST
+    body_format: json
+    body: {}
+    headers:
+      Authorization: "Basic {{ (opnsense_firewall_api_key ~ ':' ~ opnsense_firewall_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_firewall_validate_certs }}"
+    timeout: 120
+    status_code: 200
+  no_log: true
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,62 @@
+---
+# The connection variables are those of the role opnsense_api:
+# opnsense_api_host, _port, _key, _secret, _validate_certs and
+# opnsense_api_manage (write what is declared; off: read and report).
+
+# Whether the monitoring daemon runs.
+opnsense_monit_enabled: true
+
+# Seconds between two checks, and the wait after boot before the first one.
+opnsense_monit_interval: 60
+opnsense_monit_startdelay: 180
+
+# The mail server alerts leave through, and who receives them. The server
+# must accept the firewall's address; without it nothing is sent.
+opnsense_monit_mailserver: localhost
+opnsense_monit_mailserver_port: 25
+opnsense_monit_alert_to: root@localhost.localdomain
+
+# Sender address of the alert mails; Monit cannot build one from a host name that has no domain.
+opnsense_monit_alert_from: ""
+
+# Telegram relay: a script run by Monit posts failures and recoveries; empty token or push host disables it.
+opnsense_monit_telegram_token: ""
+opnsense_monit_telegram_chat_id: ""
+opnsense_monit_telegram_script: /usr/local/bin/monit-telegram
+
+# Events that mail. Monit mails each one when the state changes and again
+# when it recovers, never while it stays the same, so a success is not mailed.
+opnsense_monit_alert_events:
+  - nonexist
+  - timeout
+  - connection
+  - resource
+  - status
+  - icmp
+  - saturation
+  - fsflags
+  - permission
+  - exec
+  - uptime
+
+# Tests, with the plugin's field names: [{name, type, condition, action}]. type is one of the plugin's types,
+# condition is Monit's own syntax, action is alert, restart, start, stop, exec or unmonitor.
+opnsense_monit_tests: []
+
+# Monitored services: [{name, type, match, pidfile, path, address, interface, tests, depends}]. type is process, file,
+# fifo, filesystem, directory, host, system, custom or network; a process is found by pidfile or by match.
+opnsense_monit_services: []
+
+# Names of services to delete. Monit takes the host name of an alert mail from its system check: keep one system check, named $HOST.
+opnsense_monit_services_absent: []
+
+# Reload the running Monit even when this run deleted nothing (a firewall that received the configuration by synchronisation).
+opnsense_monit_reload: false
+
+# Gateway checks installed by tasks_from gateway: [{gateway, weekdays_only}]. The check script is /usr/local/bin/gateway-check-<gateway in lower case>.
+opnsense_monit_gateway_checks: []
+
+# VPN server watches installed by tasks_from server: [{name, interface, interval}]. The script is /usr/local/bin/vpn-server-watch-<name in lower case>.
+opnsense_monit_server_checks: []
+
+# vim: ft=yaml.ansible

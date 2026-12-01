@@ -1,0 +1,22 @@
+---
+galaxy_info:
+  author: maintainers
+  description: >-
+    Installs a FreeIPA certificate as the web UI certificate of a TrueNAS
+    SCALE server: the key and the request are made on the controller, the
+    certificate is issued by FreeIPA and imported through the TrueNAS API.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: GenericLinux
+      versions:
+        - all
+  galaxy_tags:
+    - truenas
+    - freeipa
+    - tls
+    - certificate
+
+dependencies: []
+
+# vim: ft=yaml.ansible

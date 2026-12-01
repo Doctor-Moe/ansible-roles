@@ -1,0 +1,152 @@
+---
+# Hot-standby high availability of the Kea servers, per family in opnsense_kea_ha.families. The control agent comes first (the peers
+# talk through their own listeners, the agent only has to run), then the HA section, then the peers, then one reconfigure.
+- name: "Read the control agent"
+  check_mode: false
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/ctrl_agent/get"
+    method: GET
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    timeout: 15
+    status_code: 200
+    return_content: true
+  register: _opnsense_kea_agent_raw
+
+- name: "Work out the control agent change"
+  vars:
+    _g: "{{ _opnsense_kea_agent_raw.json.ctrlagent.general | default({}, true) }}"
+  ansible.builtin.set_fact:
+    _opnsense_kea_agent_change: >-
+      {%- set want = {'enabled': '1', 'http_host': opnsense_kea_ha.agent.host | d('127.0.0.1') | string, 'http_port': opnsense_kea_ha.agent.port | d(8000) | string} -%}
+      {%- set diff = {} -%}
+      {%- for k, v in want.items() if (_g[k] | d('') | string) != v -%}{%- set _ = diff.update({k: v}) -%}{%- endfor -%}
+      {{ diff }}
+
+- name: "Read the HA section"
+  check_mode: false
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/dhcpv{{ item }}/get"
+    method: GET
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    timeout: 15
+    status_code: 200
+    return_content: true
+  loop: "{{ opnsense_kea_ha.families | d([4, 6]) }}"
+  register: _opnsense_kea_ha_raw
+
+- name: "Work out the HA section change"
+  ansible.builtin.set_fact:
+    _opnsense_kea_ha_change: >-
+      {%- set out = {} -%}
+      {%- for r in _opnsense_kea_ha_raw.results -%}
+      {%-   set fam = r.item -%}
+      {%-   set g = r.json['dhcpv' ~ fam].ha | d({}, true) -%}
+      {%-   set want = {'enabled': '1' if opnsense_kea_ha.enabled | d(true) else '0'} -%}
+      {%-   if opnsense_kea_ha.this_server_name | d('') != '' -%}{%- set _ = want.update({'this_server_name': opnsense_kea_ha.this_server_name | string}) -%}{%- endif -%}
+      {%-   if opnsense_kea_ha.max_unacked_clients | d('') != '' -%}{%- set _ = want.update({'max_unacked_clients': opnsense_kea_ha.max_unacked_clients | string}) -%}{%- endif -%}
+      {%-   set diff = {} -%}
+      {%-   for k, v in want.items() -%}
+      {%-     set cur = g[k] | d('') -%}
+      {%-     if cur is mapping -%}{%- set cur = (cur | dict2items | selectattr('value.selected', 'in', [1, '1', true]) | map(attribute='key') | list | first) | d('') -%}{%- endif -%}
+      {%-     if (cur | string) != v -%}{%- set _ = diff.update({k: v}) -%}{%- endif -%}
+      {%-   endfor -%}
+      {%-   if diff | length > 0 -%}{%- set _ = out.update({fam: diff}) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: "Show the HA change"
+  ansible.builtin.debug:
+    msg: {control_agent: "{{ _opnsense_kea_agent_change }}", ha: "{{ _opnsense_kea_ha_change }}"}
+
+- name: "Set the control agent"
+  when:
+    - opnsense_kea_manage | bool
+    - not ansible_check_mode
+    - _opnsense_kea_agent_change | length > 0
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/ctrl_agent/set"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    body_format: json
+    body: {ctrlagent: {general: "{{ _opnsense_kea_agent_change }}"}}
+    status_code: 200
+    return_content: true
+  register: _opnsense_kea_agent_set
+  changed_when: true
+  failed_when: _opnsense_kea_agent_set.json.result | default('') != 'saved'
+
+# The peers exist before this server name is set: it is one of their names.
+- name: "Write HA peers"
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: grid
+    apply:
+      tags:
+        - kea
+  tags:
+    - kea
+  vars:
+    opnsense_api_host: "{{ opnsense_kea_api_host }}"
+    opnsense_api_port: "{{ opnsense_kea_api_port }}"
+    opnsense_api_key: "{{ opnsense_kea_api_key }}"
+    opnsense_api_secret: "{{ opnsense_kea_api_secret }}"
+    opnsense_api_validate_certs: "{{ opnsense_kea_validate_certs }}"
+    opnsense_api_manage: "{{ opnsense_kea_manage }}"
+    opnsense_api_module: "kea/dhcpv{{ _opnsense_kea_ha_family }}"
+    opnsense_api_root: peer
+    opnsense_api_actions:
+      search: searchPeer
+      get: getPeer
+      add: addPeer
+      set: setPeer
+    opnsense_api_match: [name]
+    opnsense_api_label: name
+    opnsense_api_apply: kea/service/reconfigure
+    opnsense_api_wanted: "{{ opnsense_kea_ha.peers[_opnsense_kea_ha_family | string] | d([]) }}"
+  loop: "{{ opnsense_kea_ha.families | d([4, 6]) }}"
+  loop_control:
+    loop_var: _opnsense_kea_ha_family
+
+- name: "Set the HA section"
+  when:
+    - opnsense_kea_manage | bool
+    - not ansible_check_mode
+    - _opnsense_kea_ha_change | length > 0
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/dhcpv{{ item.key }}/set"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    body_format: json
+    body: "{{ {'dhcpv' ~ item.key: {'ha': item.value}} }}"
+    status_code: 200
+    return_content: true
+  loop: "{{ _opnsense_kea_ha_change | dict2items }}"
+  register: _opnsense_kea_ha_set
+  changed_when: true
+  failed_when: _opnsense_kea_ha_set.json.result | default('') != 'saved'
+
+- name: "Apply the HA change"
+  when:
+    - opnsense_kea_manage | bool
+    - not ansible_check_mode
+    - (_opnsense_kea_agent_change | length > 0) or (_opnsense_kea_ha_change | length > 0)
+  opnsense_uri:
+    url: "{{ _opnsense_kea_api }}/service/reconfigure"
+    method: POST
+    headers:
+      Authorization: "Basic {{ (opnsense_kea_api_key ~ ':' ~ opnsense_kea_api_secret) | b64encode }}"
+    validate_certs: "{{ opnsense_kea_validate_certs }}"
+    body_format: json
+    body: {}
+    status_code: 200
+  changed_when: true
+
+# vim: ft=yaml.ansible

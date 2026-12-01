@@ -1,0 +1,25 @@
+---
+- name: "Read the iSCSI service"
+  delegate_to: localhost
+  check_mode: false
+  truenas_api:
+    method: service.query
+    params:
+      - [["service", "=", "iscsitarget"]]
+  register: _truenas_storage_service
+
+- name: "Enable the iSCSI service at boot"
+  when: _truenas_storage_service.result[0].enable != truenas_storage_iscsi_enable
+  delegate_to: localhost
+  truenas_api:
+    method: service.update
+    params: [iscsitarget, {enable: "{{ truenas_storage_iscsi_enable }}"}]
+    write: true
+
+- name: "Start the iSCSI service"
+  when: _truenas_storage_service.result[0].state != 'RUNNING'
+  delegate_to: localhost
+  truenas_api:
+    method: service.start
+    params: [iscsitarget]
+    write: true

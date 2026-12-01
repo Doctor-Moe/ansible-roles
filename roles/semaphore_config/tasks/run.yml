@@ -1,0 +1,42 @@
+---
+# Authenticates (see session.yml), then brings each declared project in line
+# stage by stage (see README). Every stage reads what Semaphore holds,
+# lists its changes and applies them; a check-mode run stops at the list.
+
+- name: "Check the role's inputs"
+  ansible.builtin.assert:
+    that:
+      - semaphore_config_projects is sequence
+      - semaphore_config_projects | length > 0
+      - semaphore_config_api_token | length > 0
+        or (semaphore_config_admin | length > 0
+        and semaphore_config_admin_password | length > 0)
+    fail_msg: >-
+      'semaphore_config_projects' and either 'semaphore_config_api_token'
+      or 'semaphore_config_admin' with 'semaphore_config_admin_password'
+      must be set.
+  no_log: true
+
+- name: "Authenticate"
+  ansible.builtin.include_tasks:
+    file: session.yml
+    apply:
+      tags:
+        - session
+  tags:
+    - session
+
+- name: "Bring each project in line"
+  ansible.builtin.include_tasks:
+    file: project.yml
+    apply:
+      tags:
+        - project
+  tags:
+    - project
+  loop: "{{ semaphore_config_projects }}"
+  loop_control:
+    loop_var: semaphore_config_project
+    label: "{{ semaphore_config_project.name }}"
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,21 @@
+---
+# Read only; the identifiers of the roles, targets and users are looked up by name.
+- name: Read objects
+  ansible.builtin.uri:
+    url: "{{ _warpgate_config_api }}/{{ item }}"
+    headers: "{{ _warpgate_config_headers }}"
+    validate_certs: "{{ warpgate_config_validate_certs }}"
+    status_code: [200]
+  loop: [roles, targets, users]
+  register: _warpgate_config_raw
+  check_mode: false
+  no_log: true
+
+- name: Index them by name
+  ansible.builtin.set_fact:
+    _warpgate_config_roles: "{{ dict(_warpgate_config_raw.results[0].json | map(attribute='name') | zip(_warpgate_config_raw.results[0].json)) }}"
+    _warpgate_config_targets: "{{ dict(_warpgate_config_raw.results[1].json | map(attribute='name') | zip(_warpgate_config_raw.results[1].json)) }}"
+    _warpgate_config_users: "{{ dict(_warpgate_config_raw.results[2].json | map(attribute='username') | zip(_warpgate_config_raw.results[2].json)) }}"
+  no_log: true
+
+# vim: ft=yaml.ansible

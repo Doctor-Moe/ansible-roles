@@ -1,0 +1,106 @@
+---
+# Sets `alert: true` on the projects named in `semaphore_config_alerts.projects` and on the users named in
+# `semaphore_config_alerts.users`, only where it is not set yet. A project or a login Semaphore does not
+# know is reported, never an error (an SSO account exists only after its first sign-in).
+
+- name: "Read projects"
+  check_mode: false
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_url }}/api/projects"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_alert_projects
+
+- name: "Read users"
+  check_mode: false
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_url }}/api/users"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_alert_users
+
+- name: "Switch the alert on for projects"
+  when:
+    - not ansible_check_mode
+    - item.alert is not defined or not item.alert
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_url }}/api/project/{{ item.id }}"
+    method: PUT
+    headers: "{{ semaphore_config_headers }}"
+    body_format: json
+    body: "{{ item | combine({'alert': true}) }}"
+    status_code: [200, 204]
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  loop: >-
+    {{ semaphore_config_alert_projects.json
+    | selectattr('name', 'in', semaphore_config_alerts.projects | default([])) | list }}
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Switch the alert on for users"
+  when:
+    - not ansible_check_mode
+    - item.alert is not defined or not item.alert
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_url }}/api/users/{{ item.id }}"
+    method: PUT
+    headers: "{{ semaphore_config_headers }}"
+    body_format: json
+    body: "{{ item | combine({'alert': true}) }}"
+    status_code: [200, 204]
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  loop: >-
+    {{ semaphore_config_alert_users.json
+    | selectattr('username', 'in', semaphore_config_alerts.users | default([])) | list }}
+  loop_control:
+    label: "{{ item.username }}"
+
+- name: "Read projects again"
+  when: not ansible_check_mode
+  check_mode: false
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_url }}/api/projects"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_alert_projects_after
+
+- name: "Read users again"
+  when: not ansible_check_mode
+  check_mode: false
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_url }}/api/users"
+    headers: "{{ semaphore_config_headers }}"
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_alert_users_after
+
+# The PUT answers 200 whether or not it stored the flag: only the read-back proves the alert is on.
+- name: "Check alert flags"
+  when: not ansible_check_mode
+  ansible.builtin.assert:
+    that:
+      - >-
+        semaphore_config_alert_projects_after.json
+        | selectattr('name', 'in', semaphore_config_alerts.projects | default([]))
+        | rejectattr('alert', 'equalto', true) | list | length == 0
+      - >-
+        semaphore_config_alert_users_after.json
+        | selectattr('username', 'in', semaphore_config_alerts.users | default([]))
+        | rejectattr('alert', 'equalto', true) | list | length == 0
+    fail_msg: >-
+      alert flag not stored for projects {{ semaphore_config_alert_projects_after.json
+      | selectattr('name', 'in', semaphore_config_alerts.projects | default([]))
+      | rejectattr('alert', 'equalto', true) | map(attribute='name') | list }}
+      and users {{ semaphore_config_alert_users_after.json
+      | selectattr('username', 'in', semaphore_config_alerts.users | default([]))
+      | rejectattr('alert', 'equalto', true) | map(attribute='username') | list }}
+    success_msg: "alert flags read back as true"
+
+- name: "Report names Semaphore does not know"
+  ansible.builtin.debug:
+    msg: >-
+      unknown projects: {{ semaphore_config_alerts.projects | default([])
+      | difference(semaphore_config_alert_projects.json | map(attribute='name') | list) }};
+      unknown users: {{ semaphore_config_alerts.users | default([])
+      | difference(semaphore_config_alert_users.json | map(attribute='username') | list) }}
+
+# vim: ft=yaml.ansible

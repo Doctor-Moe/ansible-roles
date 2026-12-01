@@ -1,0 +1,33 @@
+---
+# Sets opnsense_api_interfaces: the identifier (lan, opt1...) of each
+# assigned interface, by its description.
+- name: Read interfaces
+  ansible.builtin.include_tasks:
+    file: grid.yml
+    apply:
+      tags:
+        - grid
+  tags:
+    - grid
+  vars:
+    opnsense_api_manage: false
+    opnsense_api_module: interfaces/assignment
+    opnsense_api_root: interface
+    opnsense_api_actions:
+      search: searchItem
+      get: getItem
+      add: addItem
+      set: setItem
+    opnsense_api_match: [descr]
+    opnsense_api_wanted: []
+
+- name: Map interfaces to their identifiers
+  ansible.builtin.set_fact:
+    opnsense_api_interfaces: >-
+      {%- set out = {} -%}
+      {%- for i in opnsense_api_found -%}
+      {%-   set _ = out.update({i.flat.descr: i.uuid}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# vim: ft=yaml.ansible

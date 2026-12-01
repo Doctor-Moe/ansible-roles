@@ -1,0 +1,44 @@
+---
+# Authenticates to the Semaphore API and sets 'semaphore_config_headers':
+# with the API token when 'semaphore_config_api_token' is set, with a
+# session of the administrator otherwise.
+
+- name: "Use the API token"
+  when: semaphore_config_api_token | length > 0
+  no_log: true
+  ansible.builtin.set_fact:
+    semaphore_config_headers:
+      Authorization: "Bearer {{ semaphore_config_api_token }}"
+
+# Shown apart from the login, whose output is hidden because it carries the
+# password: a connection failure then keeps its message.
+- name: "Reach the host that runs the Semaphore API"
+  ansible.builtin.ping:
+
+# The service may still be starting after an install or a restart.
+- name: "Log in"
+  when: semaphore_config_api_token | length == 0
+  check_mode: false
+  no_log: true
+  ansible.builtin.uri:
+    url: "{{ semaphore_config_url }}/api/auth/login"
+    method: POST
+    body_format: json
+    body:
+      auth: "{{ semaphore_config_admin }}"
+      password: "{{ semaphore_config_admin_password }}"
+    status_code: 204
+    validate_certs: "{{ semaphore_config_validate_certs }}"
+  register: semaphore_config_login
+  retries: 10
+  delay: 3
+  until: semaphore_config_login.status | default(0) == 204
+
+- name: "Keep the session"
+  when: semaphore_config_api_token | length == 0
+  no_log: true
+  ansible.builtin.set_fact:
+    semaphore_config_headers:
+      Cookie: "{{ semaphore_config_login.cookies_string }}"
+
+# vim: ft=yaml.ansible

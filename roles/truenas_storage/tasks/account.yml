@@ -1,0 +1,136 @@
+---
+# The account has no password, no shell and no SMB access: it exists to hold API keys. A key inherits the roles of
+# its owner, and the privilege is given to the account through its group.
+- name: "Read the group, the privilege, the account and its keys"
+  delegate_to: localhost
+  check_mode: false
+  truenas_api:
+    method: "{{ item.method }}"
+    params: "{{ item.params }}"
+  register: _truenas_storage_account_read
+  loop:
+    - {method: group.query, params: [[["name", "=", "{{ truenas_storage_account_name }}"]]]}
+    - {method: user.query, params: [[["username", "=", "{{ truenas_storage_account_name }}"]]]}
+    - {method: privilege.query, params: []}
+    - {method: api_key.query, params: []}
+  loop_control:
+    label: "{{ item.method }}"
+
+- name: "Note what exists"
+  ansible.builtin.set_fact:
+    _truenas_storage_group: "{{ (_truenas_storage_account_read.results[0].result | first) | default({}, true) }}"
+    _truenas_storage_user: "{{ (_truenas_storage_account_read.results[1].result | first) | default({}, true) }}"
+    _truenas_storage_privilege: >-
+      {{ _truenas_storage_account_read.results[2].result
+      | selectattr('name', 'equalto', truenas_storage_privilege_name) | first | default({}, true) }}
+    _truenas_storage_existing_keys: >-
+      {{ _truenas_storage_account_read.results[3].result
+      | selectattr('username', 'equalto', truenas_storage_account_name) | map(attribute='name') | list }}
+
+# A key to rotate is deleted and then created again by the task below, which returns the new one.
+- name: "Delete API keys to rotate"
+  when: not ansible_check_mode
+  delegate_to: localhost
+  truenas_api:
+    method: api_key.delete
+    params: ["{{ item.id }}"]
+    write: true
+  no_log: true
+  loop: >-
+    {{ _truenas_storage_account_read.results[3].result
+    | selectattr('username', 'equalto', truenas_storage_account_name)
+    | selectattr('name', 'in', truenas_storage_api_key_rotate | map('regex_replace', '^', truenas_storage_account_name ~ '-') | list)
+    | list }}
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Forget keys that were deleted"
+  ansible.builtin.set_fact:
+    _truenas_storage_existing_keys: >-
+      {{ _truenas_storage_existing_keys
+      | difference(truenas_storage_api_key_rotate | map('regex_replace', '^', truenas_storage_account_name ~ '-') | list) }}
+
+- name: "Create the group of the account"
+  when: _truenas_storage_group | length == 0
+  delegate_to: localhost
+  truenas_api:
+    method: group.create
+    params:
+      - {name: "{{ truenas_storage_account_name }}", smb: false}
+    write: true
+  register: _truenas_storage_group_created
+
+- name: "Read the group again after creating it"
+  when: _truenas_storage_group | length == 0 and not ansible_check_mode
+  delegate_to: localhost
+  truenas_api:
+    method: group.get_instance
+    params: ["{{ _truenas_storage_group_created.result }}"]
+  register: _truenas_storage_group_new
+
+- name: "Keep the group"
+  when: _truenas_storage_group | length == 0 and not ansible_check_mode
+  ansible.builtin.set_fact:
+    _truenas_storage_group: "{{ _truenas_storage_group_new.result }}"
+
+- name: "Create the account"
+  when: _truenas_storage_user | length == 0 and not ansible_check_mode
+  delegate_to: localhost
+  truenas_api:
+    method: user.create
+    params:
+      - username: "{{ truenas_storage_account_name }}"
+        full_name: "{{ truenas_storage_account_comment }}"
+        group_create: false
+        group: "{{ _truenas_storage_group.id }}"
+        home: /var/empty
+        shell: /usr/sbin/nologin
+        password_disabled: true
+        smb: false
+        ssh_password_enabled: false
+    write: true
+
+- name: "Create the privilege of the account"
+  when: _truenas_storage_privilege | length == 0 and not ansible_check_mode
+  delegate_to: localhost
+  truenas_api:
+    method: privilege.create
+    params:
+      - name: "{{ truenas_storage_privilege_name }}"
+        local_groups: ["{{ _truenas_storage_group.gid }}"]
+        ds_groups: []
+        roles: "{{ truenas_storage_roles }}"
+        web_shell: false
+    write: true
+
+- name: "Bring roles of the privilege to the wanted list"
+  when:
+    - _truenas_storage_privilege | length > 0
+    - (_truenas_storage_privilege.roles | sort) != (truenas_storage_roles | sort)
+    - not ansible_check_mode
+  delegate_to: localhost
+  truenas_api:
+    method: privilege.update
+    params: ["{{ _truenas_storage_privilege.id }}", {roles: "{{ truenas_storage_roles }}"}]
+    write: true
+
+- name: "Create the missing API keys"
+  when: (truenas_storage_account_name ~ '-' ~ item) not in _truenas_storage_existing_keys and not ansible_check_mode
+  delegate_to: localhost
+  truenas_api:
+    method: api_key.create
+    params:
+      - name: "{{ truenas_storage_account_name }}-{{ item }}"
+        username: "{{ truenas_storage_account_name }}"
+    write: true
+  register: _truenas_storage_keys
+  no_log: true
+  loop: "{{ truenas_storage_api_key_names }}"
+
+# The only time a key is visible: the playbook stores it.
+- name: "Return the keys created now"
+  ansible.builtin.set_fact:
+    truenas_storage_created_keys: >-
+      {{ _truenas_storage_keys.results | default([]) | rejectattr('skipped', 'defined')
+      | map('community.general.json_query', '{host: item, key: result.key}') | list }}
+  no_log: true

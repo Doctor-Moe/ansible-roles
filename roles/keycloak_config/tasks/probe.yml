@@ -1,0 +1,30 @@
+---
+# The token of the admin API lives a minute: each file of tasks asks for its own (token.yml).
+- name: "Authenticate to the admin API"
+  ansible.builtin.import_tasks: token.yml
+  tags:
+    - token
+
+# Under --check the realm is not created, and what lives in it cannot be
+# read: those tasks wait for it (see main.yml).
+- name: "Look up the realm"
+  when: ansible_check_mode
+  delegate_to: localhost
+  run_once: true
+  check_mode: false
+  no_log: true
+  ansible.builtin.uri:
+    url: "{{ keycloak_config_url }}/admin/realms/{{ keycloak_config_realm }}"
+    headers:
+      Authorization: "Bearer {{ _keycloak_config_token.json.access_token }}"
+    status_code: [200, 404]
+    ca_path: "{{ keycloak_config_ca_file | d(omit, true) }}"
+  register: _keycloak_config_realm_lookup
+
+- name: "Remember whether the realm is still to be created"
+  ansible.builtin.set_fact:
+    _keycloak_config_realm_pending: >-
+      {{ ansible_check_mode
+      and _keycloak_config_realm_lookup.status | d(200) == 404 }}
+
+# vim: ft=yaml.ansible

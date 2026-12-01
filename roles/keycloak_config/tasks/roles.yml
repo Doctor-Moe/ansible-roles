@@ -1,0 +1,46 @@
+---
+- name: "Renew the token of the admin API"
+  ansible.builtin.import_tasks: token.yml
+  tags:
+    - token
+
+- name: "Declare realm roles"
+  delegate_to: localhost
+  run_once: true
+  middleware_automation.keycloak.keycloak_role:
+    realm: "{{ keycloak_config_realm }}"
+    name: "{{ item.name }}"
+    description: "{{ item.description | d(omit) }}"
+  loop: "{{ keycloak_config_roles }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Under --check a role the previous task does not create cannot be read, and
+# the binding below would fail on it: it waits for the role.
+- name: "Look up realm roles"
+  when: ansible_check_mode
+  delegate_to: localhost
+  run_once: true
+  check_mode: false
+  no_log: true
+  ansible.builtin.uri:
+    url: >-
+      {{ keycloak_config_url }}/admin/realms/{{ keycloak_config_realm
+      }}/roles/{{ item.name | urlencode }}
+    headers:
+      Authorization: "Bearer {{ _keycloak_config_token.json.access_token }}"
+    status_code: [200, 404]
+    ca_path: "{{ keycloak_config_ca_file | d(omit, true) }}"
+  register: _keycloak_config_role_lookup
+  loop: "{{ keycloak_config_roles }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Remember realm roles that do not exist yet"
+  ansible.builtin.set_fact:
+    _keycloak_config_absent_roles: >-
+      {{ _keycloak_config_role_lookup.results | d([])
+      | selectattr('status', 'defined') | selectattr('status', 'eq', 404)
+      | map(attribute='item.name') | list }}
+
+# vim: ft=yaml.ansible

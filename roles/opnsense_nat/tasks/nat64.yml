@@ -1,0 +1,31 @@
+---
+# NAT64 is the os-tayga plugin: install it, then correct its settings.
+- name: Install the plugin
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: plugin
+    apply:
+      tags:
+        - nat
+  tags:
+    - nat
+  vars:
+    opnsense_api_plugins: [os-tayga]
+
+- name: Correct translator settings
+  ansible.builtin.include_role:
+    name: opnsense_api
+    tasks_from: setting
+    apply:
+      tags:
+        - nat
+  tags:
+    - nat
+  vars:
+    opnsense_api_module: tayga/general
+    opnsense_api_root: general
+    opnsense_api_actions: {get: get, set: set}
+    opnsense_api_apply: tayga/service/reconfigure
+    opnsense_api_wanted: "{{ opnsense_nat_nat64 }}"
+
+# vim: ft=yaml.ansible
