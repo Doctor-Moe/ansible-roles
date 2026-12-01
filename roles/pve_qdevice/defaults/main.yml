@@ -1,0 +1,10 @@
+---
+# Side of the quorum device: "netd" on the arbitrator host, "client" on a node of the cluster.
+pve_qdevice_role: ""
+# Address of the arbitrator, used on the cluster side.
+pve_qdevice_netd_host: ""
+pve_qdevice_algorithm: ffsplit
+# Root public keys of the cluster nodes, installed on the arbitrator so that the setup can copy the certificates.
+pve_qdevice_client_keys: []
+
+# vim: ft=yaml.ansible

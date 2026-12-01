@@ -63,11 +63,7 @@
     headers: "{{ semaphore_config_headers }}"
     body_format: json
     body: >-
-      {{ live | combine({
-      'name': item.item.name,
-      'project_id': semaphore_config_pid | int,
-      'git_url': item.item.url,
-      'git_branch': item.item.branch | default('master'),
+      {{ live | combine({'name': item.item.name, 'project_id': semaphore_config_pid | int, 'git_url': item.item.url, 'git_branch': item.item.branch | default('master'),
       'ssh_key_id': key_id | int}) }}
     status_code: [201, 204]
     validate_certs: "{{ semaphore_config_validate_certs }}"

@@ -1,0 +1,55 @@
+---
+# 'guest' (an LXC container or a VM) or 'node' (a PVE host).
+pve_firewall_scope: guest
+# Node of the PVE cluster the 'pvesh' commands run on. Mandatory.
+pve_firewall_api_host: ""
+# Name of the guest as PVE knows it; 'vmid' skips the lookup by name.
+pve_firewall_name: "{{ inventory_hostname_short }}"
+pve_firewall_vmid: ""
+
+# Scope 'node': the node's name, and the ports PVE's host firewall already
+# accepts from the local network (not repeated as rules).
+pve_firewall_node: "{{ inventory_hostname_short }}"
+pve_firewall_node_builtin_ports:
+  - 22/tcp
+  - 8006/tcp
+  - 3128/tcp
+  - 5900:5999/tcp
+  - 60000:60050/tcp
+  - 5405:5412/udp
+# Scope 'node': ports accepted from anywhere, builtin ones included. The built-in rules only
+# admit the node's own subnet, so a node reached from other networks lists its ports here.
+pve_firewall_node_open_ports: []
+
+# Ports the guest accepts, as 'port/proto' strings ('6800:7300/tcp' is
+# a range). SSH is always accepted.
+pve_firewall_ports: []
+pve_firewall_ssh_ports:
+  - 22/tcp
+# Ports open to some sources only: a list of {sources: [...], ports: [...]},
+# the shape of 'firewall_source_rules' of the host firewall (an address or a
+# CIDR, IPv4 or IPv6; one PVE rule per family, as PVE refuses mixed lists).
+pve_firewall_source_rules: []
+# SSH limited to these sources instead of anywhere (empty: anywhere). Guests
+# only. Give the controller's addresses too, or the next run cannot connect.
+pve_firewall_ssh_sources: []
+
+# Answer echo requests over IPv4 and IPv6.
+pve_firewall_ping: true
+# Let the guest's DHCP client through, and NDP (neighbour discovery).
+pve_firewall_dhcp: false
+pve_firewall_ndp: true
+
+pve_firewall_policy_in: DROP
+pve_firewall_policy_out: ACCEPT
+
+# Turn the guest's firewall on once the rules are in place.
+pve_firewall_enable: true
+# Add 'firewall=1' to the guest's NICs. Applying it to a running guest
+# can interrupt its network, hence off by default.
+pve_firewall_nic_flag: false
+
+# Marks the rules the role owns; others are left alone.
+pve_firewall_comment_prefix: "ansible:"
+
+# vim: ft=yaml.ansible

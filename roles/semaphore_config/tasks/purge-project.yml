@@ -16,11 +16,8 @@
 - name: "Select tasks to delete"
   ansible.builtin.set_fact:
     semaphore_config_purge_todo: >-
-      {{ semaphore_config_purge_live.json
-      | semaphore_tasks_to_purge(
-      keep_days=semaphore_config_purge_keep_days | int,
-      keep_last=semaphore_config_purge_keep_last | int,
-      ids=semaphore_config_purge_ids) }}
+      {{ semaphore_config_purge_live.json | semaphore_tasks_to_purge(keep_days=semaphore_config_purge_keep_days | int, keep_last=semaphore_config_purge_keep_last
+      | int, ids=semaphore_config_purge_ids) }}
 
 - name: "Show what will be deleted"
   ansible.builtin.debug:

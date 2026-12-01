@@ -1,0 +1,27 @@
+---
+- name: "Check the quorum device side"
+  ansible.builtin.assert:
+    that: pve_qdevice_role in ['netd', 'client']
+    fail_msg: "pve_qdevice_role must be netd or client"
+
+- name: "Set up the arbitrator"
+  when: pve_qdevice_role == 'netd'
+  ansible.builtin.include_tasks:
+    file: netd.yml
+    apply:
+      tags:
+        - netd
+  tags:
+    - netd
+
+- name: "Register the quorum device on the cluster"
+  when: pve_qdevice_role == 'client'
+  ansible.builtin.include_tasks:
+    file: client.yml
+    apply:
+      tags:
+        - client
+  tags:
+    - client
+
+# vim: ft=yaml.ansible

@@ -1,0 +1,38 @@
+---
+# Install the plugin package (false: only declare the storages, the package being there already).
+pve_truenas_plugin_install: true
+
+# The signed package repository of the plugin. The suite follows the Debian release PVE is built
+# on (bookworm for PVE 8, trixie for PVE 9); leave it empty to derive it.
+pve_truenas_plugin_apt_uri: https://truenas.github.io/truenas-proxmox-plugin/apt/
+pve_truenas_plugin_apt_key_url: https://truenas.github.io/truenas-proxmox-plugin/apt/pubkey.gpg
+pve_truenas_plugin_apt_key_path: /etc/apt/keyrings/truenas-proxmox-plugin.gpg
+pve_truenas_plugin_apt_suite: ""
+
+# A package version to hold ("2.1.5" and so on); empty takes the latest stable release.
+pve_truenas_plugin_version: ""
+
+# Move an installed package to the newest release of the repository (false: it stays at its installed
+# version and a run only reports that a newer one exists). Ignored while pve_truenas_plugin_version is set.
+pve_truenas_plugin_upgrade: false
+
+# Restart the PVE daemons that load the plugin (pvedaemon, pveproxy, pvestatd) after the package changed:
+# they keep the old module in memory until then. Running tasks of those daemons end with the restart.
+pve_truenas_plugin_restart_services: true
+
+# TrueNAS storages declared in the PVE storage configuration. Item fields are described in the README, "Variables".
+# API keys belong in an encrypted variable file.
+pve_truenas_plugin_storages: []
+
+# The plugin never returns the API key or the CHAP password, so a changed secret cannot be seen
+# from the host. true rewrites them on every run.
+pve_truenas_plugin_set_secrets: false
+
+# Settings that 'pvesm set' cannot change: a difference removes the storage and adds it again, once
+# pve_truenas_plugin_recreate is true (nothing may use the storage).
+pve_truenas_plugin_fixed_options: [tn_discovery_portal, tn_dataset, tn_target_iqn, tn_subsystem_nqn, tn_transport_mode]
+pve_truenas_plugin_recreate: false
+
+# open-iscsi fails at boot when the target is a guest of the host itself; a retry every N seconds clears it.
+pve_truenas_plugin_iscsi_retry: true
+pve_truenas_plugin_iscsi_retry_seconds: 30

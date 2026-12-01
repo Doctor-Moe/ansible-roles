@@ -1,0 +1,7 @@
+---
+- name: Restart the PVE API daemons
+  when: pve_truenas_plugin_restart_services
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: restarted
+  loop: [pvedaemon, pveproxy, pvestatd]

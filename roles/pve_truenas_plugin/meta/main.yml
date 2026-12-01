@@ -1,0 +1,17 @@
+---
+galaxy_info:
+  author: maintainers
+  description: >-
+    Installs the TrueNAS storage plugin on Proxmox VE hosts and declares the TrueNAS storages.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+  galaxy_tags:
+    - proxmox
+    - truenas
+    - storage
+dependencies: []

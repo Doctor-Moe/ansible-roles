@@ -1,0 +1,6 @@
+---
+# Certificate authorities to trust: [{name, pem, state}]. 'name' becomes the
+# file name; 'state' is present (default) or absent.
+ca_trust_certificates: []
+
+# vim: ft=yaml.ansible

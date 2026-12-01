@@ -97,26 +97,13 @@
     - name: "Work out wanted settings"
       ansible.builtin.set_fact:
         _portainer_wanted: >-
-          {{ _portainer_settings.json | combine({
-          'AuthenticationMethod': 3,
-          'OAuthSettings': (_portainer_settings.json.OAuthSettings | combine({
-          'ClientID': portainer_config_oauth_client_id,
-          'AuthorizationURI': portainer_config_oauth_authorization_uri,
-          'AccessTokenURI': portainer_config_oauth_access_token_uri,
-          'ResourceURI': portainer_config_oauth_resource_uri,
-          'RedirectURI': portainer_config_oauth_redirect_uri,
-          'LogoutURI': portainer_config_oauth_logout_uri,
-          'UserIdentifier': portainer_config_oauth_user_identifier,
-          'Scopes': portainer_config_oauth_scopes,
-          'OAuthAutoCreateUsers': portainer_config_oauth_auto_create_users | bool,
-          'SSO': true,
-          'HideInternalAuth': portainer_config_hide_internal_auth | bool,
-          'OAuthAutoMapTeamMemberships': portainer_config_oauth_claim_name | length > 0,
-          'TeamMemberships': {
-          'OAuthClaimName': portainer_config_oauth_claim_name,
-          'AdminAutoPopulate': portainer_config_oauth_admin_claim_regexes | length > 0,
-          'AdminGroupClaimsRegexList': portainer_config_oauth_admin_claim_regexes,
-          'OAuthClaimMappings': []}})) }) }}
+          {{ _portainer_settings.json | combine({'AuthenticationMethod': 3, 'OAuthSettings': (_portainer_settings.json.OAuthSettings | combine({'ClientID': portainer_config_oauth_client_id,
+          'AuthorizationURI': portainer_config_oauth_authorization_uri, 'AccessTokenURI': portainer_config_oauth_access_token_uri, 'ResourceURI': portainer_config_oauth_resource_uri,
+          'RedirectURI': portainer_config_oauth_redirect_uri, 'LogoutURI': portainer_config_oauth_logout_uri, 'UserIdentifier': portainer_config_oauth_user_identifier,
+          'Scopes': portainer_config_oauth_scopes, 'OAuthAutoCreateUsers': portainer_config_oauth_auto_create_users | bool, 'SSO': true, 'HideInternalAuth': portainer_config_hide_internal_auth
+          | bool, 'OAuthAutoMapTeamMemberships': portainer_config_oauth_claim_name | length > 0, 'TeamMemberships': {'OAuthClaimName': portainer_config_oauth_claim_name,
+          'AdminAutoPopulate': portainer_config_oauth_admin_claim_regexes | length > 0, 'AdminGroupClaimsRegexList': portainer_config_oauth_admin_claim_regexes, 'OAuthClaimMappings':
+          []}}))}) }}
       no_log: true
 
     - name: "Map team claims to team ids"
@@ -145,11 +132,8 @@
           X-API-Key: "{{ portainer_config_api_token }}"
         body_format: json
         body: >-
-          {{ _portainer_wanted | combine(
-          {'OAuthSettings': {'ClientSecret': portainer_config_oauth_client_secret}}
-          if (portainer_config_oauth_secret_force | bool
-          or _portainer_settings.json.OAuthSettings.ClientID != portainer_config_oauth_client_id)
-          else {}, recursive=true) }}
+          {{ _portainer_wanted | combine({'OAuthSettings': {'ClientSecret': portainer_config_oauth_client_secret}} if (portainer_config_oauth_secret_force | bool
+          or _portainer_settings.json.OAuthSettings.ClientID != portainer_config_oauth_client_id) else {}, recursive=true) }}
         validate_certs: "{{ portainer_config_validate_certs }}"
       changed_when: true
 

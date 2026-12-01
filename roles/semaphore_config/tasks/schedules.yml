@@ -80,13 +80,9 @@
     headers: "{{ semaphore_config_headers }}"
     body_format: json
     body: >-
-      {{ ({'id': live.id} if item.op == 'update' else {}) | combine({
-      'project_id': semaphore_config_pid | int,
-      'template_id': semaphore_config_tpls_live[item.tpl.name].id,
-      'name': item.item.name,
-      'cron_format': item.item.cron,
-      'active': item.item.active | default(false) | bool,
-      'task_params': {'message': item.item.message | default('')}}) }}
+      {{ ({'id': live.id} if item.op == 'update' else {}) | combine({'project_id': semaphore_config_pid | int, 'template_id': semaphore_config_tpls_live[item.tpl.name].id,
+      'name': item.item.name, 'cron_format': item.item.cron, 'active': item.item.active | default(false) | bool, 'task_params': {'message': item.item.message | default('')}})
+      }}
     status_code: [200, 201, 204]
     validate_certs: "{{ semaphore_config_validate_certs }}"
   changed_when: true

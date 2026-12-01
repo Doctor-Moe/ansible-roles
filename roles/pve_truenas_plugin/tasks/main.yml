@@ -1,0 +1,46 @@
+---
+
+- name: "Assert a Proxmox VE host on Debian"
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.os_family == 'Debian'
+      - ansible_facts.distribution_release in ['bookworm', 'trixie'] or pve_truenas_plugin_apt_suite | length > 0
+    fail_msg: "The plugin repository serves Debian bookworm (PVE 8) and trixie (PVE 9)."
+    quiet: true
+
+- name: "Assert storage definitions"
+  ansible.builtin.assert:
+    that:
+      - item.id is defined
+      - item.api_host is defined
+      - item.api_key is defined
+      - item.dataset is defined
+      - item.discovery_portal is defined
+      - (item.transport_mode | default('iscsi')) in ['iscsi', 'nvme-tcp']
+      - (item.transport_mode | default('iscsi')) == 'nvme-tcp' or item.target_iqn is defined
+      - (item.transport_mode | default('iscsi')) == 'iscsi' or item.subsystem_nqn is defined
+    fail_msg: "Storage '{{ item.id | default('?') }}' lacks a required key, see the defaults of the role."
+    quiet: true
+  loop: "{{ pve_truenas_plugin_storages }}"
+  loop_control:
+    label: "{{ item.id | default('?') }}"
+
+- name: "Install the plugin"
+  when: pve_truenas_plugin_install
+  tags: pve-truenas-plugin-install
+  ansible.builtin.import_tasks:
+    file: install.yml
+
+- name: "Declare storages"
+  when: pve_truenas_plugin_storages | length > 0
+  tags: pve-truenas-plugin-storage
+  ansible.builtin.import_tasks:
+    file: storage.yml
+
+- name: "Retry the iSCSI login at boot"
+  when:
+    - pve_truenas_plugin_iscsi_retry
+    - pve_truenas_plugin_storages | map(attribute='transport_mode', default='iscsi') | select('eq', 'iscsi') | list | length > 0
+  tags: pve-truenas-plugin-storage
+  ansible.builtin.import_tasks:
+    file: iscsi-boot.yml

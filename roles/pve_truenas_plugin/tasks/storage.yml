@@ -1,0 +1,12 @@
+---
+- name: "Declare each storage"
+  ansible.builtin.include_tasks:
+    file: one-storage.yml
+    apply:
+      tags: pve-truenas-plugin-storage
+  tags:
+    - pve-truenas-plugin-storage
+  loop: "{{ pve_truenas_plugin_storages }}"
+  loop_control:
+    loop_var: _storage
+    label: "{{ _storage.id }}"

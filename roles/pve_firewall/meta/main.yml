@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  author: maintainers
+  description: Firewall rules of Proxmox VE guests (LXC and QEMU)
+  license: MIT
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Debian
+      versions:
+        - all
+dependencies: []

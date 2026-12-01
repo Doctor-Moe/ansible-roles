@@ -1,0 +1,53 @@
+---
+# Adds certificate authorities to the system trust store. See README.md.
+- name: "Load variables of the OS family"
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
+
+- name: "Check declared certificates"
+  ansible.builtin.assert:
+    that:
+      - item.name is defined
+      - item.state | d('present') in ['present', 'absent']
+      - item.state | d('present') == 'absent' or item.pem is defined
+    fail_msg: >-
+      Every entry of 'ca_trust_certificates' needs a 'name', a 'state' of
+      'present' or 'absent', and a 'pem' unless it is absent.
+    quiet: true
+  loop: "{{ ca_trust_certificates }}"
+  loop_control:
+    label: "{{ item.name | d('?') }}"
+
+- name: "Install certificates"
+  when: item.state | d('present') == 'present'
+  ansible.builtin.copy:
+    content: "{{ item.pem | trim }}\n"
+    dest: "{{ ca_trust_dir }}/{{ item.name }}.crt"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ ca_trust_certificates }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _ca_trust_installed
+
+- name: "Remove the certificates declared absent"
+  when: item.state | d('present') == 'absent'
+  ansible.builtin.file:
+    path: "{{ ca_trust_dir }}/{{ item.name }}.crt"
+    state: absent
+  loop: "{{ ca_trust_certificates }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _ca_trust_removed
+
+# Set for the play, so a caller can restart what reads the store.
+- name: "Remember whether the store changed"
+  ansible.builtin.set_fact:
+    ca_trust_changed: "{{ _ca_trust_installed is changed or _ca_trust_removed is changed }}"
+
+- name: "Rebuild the trust store"
+  when: ca_trust_changed | bool and not ansible_check_mode
+  ansible.builtin.command: "{{ ca_trust_update_command }}"
+  changed_when: true
+
+# vim: ft=yaml.ansible

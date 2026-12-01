@@ -1,0 +1,49 @@
+# roles/pve_firewall/tasks/guest-nics.yml
+---
+- name: "Read the guest's configuration"
+  delegate_to: "{{ pve_firewall_api_host }}"
+  check_mode: false
+  changed_when: false
+  ansible.builtin.command:
+    argv:
+      - pvesh
+      - get
+      - "{{ pvefw_path }}/config"
+      - --output-format
+      - json
+  register: pvefw_config_raw
+
+- name: "List the NICs without the firewall flag"
+  ansible.builtin.set_fact:
+    pvefw_nics_open: >-
+      {{ pvefw_config_raw.stdout | from_json | dict2items
+      | selectattr('key', 'match', '^net[0-9]+$')
+      | rejectattr('value', 'search', 'firewall=1') | list }}
+
+- name: "Set the firewall flag on those NICs"
+  when: pve_firewall_nic_flag | bool
+  delegate_to: "{{ pve_firewall_api_host }}"
+  changed_when: true
+  ansible.builtin.command:
+    argv:
+      - pvesh
+      - set
+      - "{{ pvefw_path }}/config"
+      - "--{{ item.key }}"
+      - >-
+        {{ item.value | regex_replace(',?firewall=0', '') }},firewall=1
+  loop: "{{ pvefw_nics_open }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: "Warn about NICs the firewall does not see"
+  when:
+    - not pve_firewall_nic_flag | bool
+    - pvefw_nics_open | length > 0
+  ansible.builtin.debug:
+    msg: >-
+      {{ pvefw_nics_open | map(attribute='key') | join(', ') }} of
+      {{ pve_firewall_name }} lack 'firewall=1': its rules do not
+      apply to them.
+
+# vim: ft=yaml.ansible

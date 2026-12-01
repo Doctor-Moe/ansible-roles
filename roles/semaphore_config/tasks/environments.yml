@@ -112,12 +112,8 @@
     headers: "{{ semaphore_config_headers }}"
     body_format: json
     body: >-
-      {{ live | combine({
-      'name': item.item.name,
-      'project_id': semaphore_config_pid | int,
-      'json': item.item.vars | default({}) | to_json,
-      'env': item.item.env | default({}) | to_json,
-      'secrets': item.new | semaphore_secret_ops(item.upd, held)}) }}
+      {{ live | combine({'name': item.item.name, 'project_id': semaphore_config_pid | int, 'json': item.item.vars | default({}) | to_json, 'env': item.item.env |
+      default({}) | to_json, 'secrets': item.new | semaphore_secret_ops(item.upd, held)}) }}
     status_code: [201, 204]
     validate_certs: "{{ semaphore_config_validate_certs }}"
   changed_when: true

@@ -1,0 +1,43 @@
+---
+- name: "Install the arbitrator daemon"
+  ansible.builtin.apt:
+    name: [corosync-qnetd, openssh-server]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: "Allow cluster nodes to copy certificates"
+  ansible.posix.authorized_key:
+    user: root
+    key: "{{ item }}"
+    state: present
+  loop: "{{ pve_qdevice_client_keys }}"
+
+- name: "Read the certificate database"
+  ansible.builtin.stat:
+    path: /etc/corosync/qnetd/nssdb
+  register: pve_qdevice_nssdb
+
+# The cluster-side setup creates the database as root; the daemon runs as its own account and refuses to start otherwise.
+- name: "Give the certificate database to the daemon account"
+  when: pve_qdevice_nssdb.stat.exists
+  ansible.builtin.file:
+    path: /etc/corosync/qnetd
+    owner: coroqnetd
+    group: coroqnetd
+    recurse: true
+  register: pve_qdevice_nssdb_owner
+
+- name: "Restart the arbitrator after a change of owner"
+  when: pve_qdevice_nssdb_owner is changed
+  ansible.builtin.service:
+    name: corosync-qnetd
+    state: restarted
+
+- name: "Start the arbitrator"
+  ansible.builtin.service:
+    name: corosync-qnetd
+    state: started
+    enabled: true
+
+# vim: ft=yaml.ansible

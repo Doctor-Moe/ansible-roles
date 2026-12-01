@@ -77,14 +77,9 @@
     headers: "{{ semaphore_config_headers }}"
     body_format: json
     body: >-
-      {{ live | combine({
-      'name': item.item.name,
-      'project_id': semaphore_config_pid | int,
-      'type': item.item.type | default('file'),
-      'inventory': item.item.path,
-      'repository_id': (repo_id | int) if repo_id | int > 0 else none,
-      'ssh_key_id': key_id | int,
-      'become_key_id': (become_id | int) if become_id | int > 0 else none}) }}
+      {{ live | combine({'name': item.item.name, 'project_id': semaphore_config_pid | int, 'type': item.item.type | default('file'), 'inventory': item.item.path,
+      'repository_id': (repo_id | int) if repo_id | int > 0 else none, 'ssh_key_id': key_id | int, 'become_key_id': (become_id | int) if become_id | int > 0 else
+      none}) }}
     status_code: [201, 204]
     validate_certs: "{{ semaphore_config_validate_certs }}"
   changed_when: true

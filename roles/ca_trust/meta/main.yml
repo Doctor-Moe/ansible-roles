@@ -1,0 +1,23 @@
+---
+galaxy_info:
+  author: maintainers
+  description: "Adds certificate authorities to the system trust store of hosts that are not enrolled in a directory"
+  license: MIT
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+    - name: EL
+      versions:
+        - "9"
+        - "10"
+  galaxy_tags:
+    - certificates
+    - pki
+    - trust
+
+dependencies: []
+
+# vim: ft=yaml.ansible

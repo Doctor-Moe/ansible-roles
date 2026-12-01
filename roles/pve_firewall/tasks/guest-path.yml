@@ -1,0 +1,47 @@
+# roles/pve_firewall/tasks/guest-path.yml
+---
+- name: "List guests of the cluster"
+  delegate_to: "{{ pve_firewall_api_host }}"
+  check_mode: false
+  changed_when: false
+  ansible.builtin.command:
+    argv:
+      - pvesh
+      - get
+      - /cluster/resources
+      - --type
+      - vm
+      - --output-format
+      - json
+  register: pvefw_resources
+
+- name: "Find the guest"
+  vars:
+    _all: "{{ pvefw_resources.stdout | from_json }}"
+    _by_id: >-
+      {{ _all | selectattr('vmid', 'equalto',
+      pve_firewall_vmid | int) | list }}
+    _by_name: >-
+      {{ _all | selectattr('name', 'equalto',
+      pve_firewall_name) | list }}
+  ansible.builtin.set_fact:
+    pvefw_guest: >-
+      {{ _by_id if pve_firewall_vmid | string | length > 0
+      else _by_name }}
+
+- name: "Check exactly one guest matches"
+  ansible.builtin.assert:
+    that: pvefw_guest | length == 1
+    fail_msg: >-
+      {{ pvefw_guest | length }} guests match
+      '{{ pve_firewall_vmid | string
+      | default(pve_firewall_name, true) }}'
+      in the cluster of {{ pve_firewall_api_host }}.
+
+- name: "Compute the guest's API path"
+  ansible.builtin.set_fact:
+    pvefw_path: >-
+      /nodes/{{ pvefw_guest[0].node }}/{{ pvefw_guest[0].type }}/{{
+      pvefw_guest[0].vmid }}
+
+# vim: ft=yaml.ansible

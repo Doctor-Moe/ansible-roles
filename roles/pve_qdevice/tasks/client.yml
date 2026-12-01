@@ -1,0 +1,52 @@
+---
+- name: "Install the quorum device daemon"
+  ansible.builtin.apt:
+    name: [corosync-qdevice, libnss3-tools]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# The unit has no ordering after the network: after a reboot its first connection to the
+# arbitrator failed while the cluster VLAN was still coming up, and quorum waited for it.
+- name: "Create the quorum device unit drop-in directory"
+  ansible.builtin.file:
+    path: /etc/systemd/system/corosync-qdevice.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: "Order the quorum device after the network"
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/corosync-qdevice.service.d/network-online.conf
+    content: "# Ansible managed, DO NOT EDIT!\n[Unit]\nWants=network-online.target\nAfter=network-online.target\n"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: "Reload systemd"
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: "Read the quorum device state"
+  run_once: true
+  ansible.builtin.command: pvecm status
+  register: pve_qdevice_status
+  changed_when: false
+  check_mode: false
+
+- name: "Record the arbitrator host key"
+  run_once: true
+  ansible.builtin.shell: set -o pipefail && ssh-keyscan -T 5 {{ pve_qdevice_netd_host }} >> /root/.ssh/known_hosts
+  args:
+    executable: /bin/bash
+  when: "'Qdevice' not in pve_qdevice_status.stdout"
+  changed_when: true
+
+- name: "Set up the quorum device"
+  run_once: true
+  ansible.builtin.command: pvecm qdevice setup {{ pve_qdevice_netd_host }} --force
+  when: "'Qdevice' not in pve_qdevice_status.stdout"
+  changed_when: true
+
+# vim: ft=yaml.ansible

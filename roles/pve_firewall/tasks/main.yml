@@ -1,0 +1,251 @@
+# roles/pve_firewall/tasks/main.yml
+---
+# Rules and options of one guest (or one node), through 'pvesh' on a cluster
+# node. Rules first, the firewall switch last: SSH is accepted before
+# anything is filtered.
+- name: "Check the node to run 'pvesh' on is given"
+  ansible.builtin.assert:
+    that:
+      - pve_firewall_api_host | length > 0
+      - pve_firewall_scope in ['guest', 'node', 'cluster']
+    fail_msg: >-
+      'pve_firewall_api_host' is mandatory and 'pve_firewall_scope' is
+      'guest', 'node' or 'cluster'.
+
+- name: "Find the guest and its API path"
+  when: pve_firewall_scope == 'guest'
+  ansible.builtin.include_tasks:
+    file: guest-path.yml
+    apply:
+      tags:
+        - guest-path
+  tags:
+    - guest-path
+
+- name: "Compute the node's or the cluster's API path"
+  when: pve_firewall_scope in ['node', 'cluster']
+  ansible.builtin.set_fact:
+    pvefw_path: >-
+      {{ '/cluster' if pve_firewall_scope == 'cluster'
+      else '/nodes/' ~ pve_firewall_node }}
+
+# A rule is {proto, dport, icmp_type, source, comment}. PVE refuses IPv4 and
+# IPv6 addresses mixed in one source list, so a source rule gives one PVE
+# rule per address family and port. Order matters to PVE: SSH first.
+- name: "Compute wanted rules"
+  vars:
+    _wanted_ports: >-
+      {{ (pve_firewall_ssh_ports + pve_firewall_ports)
+      | unique | list }}
+    _ports: >-
+      {{ _wanted_ports if pve_firewall_scope == 'guest'
+      else [] if pve_firewall_scope == 'cluster'
+      else (_wanted_ports | difference(pve_firewall_node_builtin_ports))
+      + pve_firewall_node_open_ports }}
+    _ssh_open: "{{ pve_firewall_ssh_sources | length == 0 }}"
+    # (ports, sources) pairs: '' sources means anywhere
+    _groups: >-
+      {{ ([{'ports': pve_firewall_ssh_ports if _ssh_open else [], 'sources': []},
+      {'ports': (pve_firewall_ports | difference(pve_firewall_ssh_ports))
+      if _ssh_open else pve_firewall_ports, 'sources': []}]
+      + ([{'ports': pve_firewall_ssh_ports,
+      'sources': pve_firewall_ssh_sources}] if not _ssh_open else [])
+      + pve_firewall_source_rules)
+      if pve_firewall_scope == 'guest' else
+      [{'ports': _ports, 'sources': []}] + pve_firewall_source_rules
+      if pve_firewall_scope == 'node' else
+      [{'ports': _ports, 'sources': []}] }}
+  ansible.builtin.set_fact:
+    pvefw_desired: >-
+      {%- set out = [] -%}
+      {%- for g in _groups -%}
+      {%- set gports = g.ports if pve_firewall_scope == 'guest' or g.sources | length > 0 else _ports -%}
+      {%- if g.sources | length == 0 -%}
+      {%- set variants = [{'tag': '', 'src': ''}] -%}
+      {%- else -%}
+      {%- set v4 = g.sources | reject('contains', ':') | list -%}
+      {%- set v6 = g.sources | select('contains', ':') | list -%}
+      {%- set variants = ([{'tag': ' from ' ~ v4 | join(','), 'src': v4 | join(',')}] if v4 | length > 0 else [])
+         + ([{'tag': ' from ' ~ v6 | join(','), 'src': v6 | join(',')}] if v6 | length > 0 else []) -%}
+      {%- endif -%}
+      {%- for v in variants -%}
+      {%- for p in gports -%}
+      {%- set _ = out.append({'proto': p.split('/')[1],
+         'dport': p.split('/')[0], 'icmp_type': '', 'source': v.src,
+         'comment': pve_firewall_comment_prefix ~ ' ' ~ p ~ v.tag}) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {%- if pve_firewall_ping and pve_firewall_scope in ['guest', 'node'] -%}
+      {%- for proto in ['icmp', 'ipv6-icmp'] -%}
+      {%- set _ = out.append({'proto': proto, 'dport': '',
+         'icmp_type': 'echo-request', 'source': '',
+         'comment': pve_firewall_comment_prefix ~ ' ping ' ~ proto}) -%}
+      {%- endfor -%}
+      {%- endif -%}
+      {{- out -}}
+
+- name: "Read rules"
+  delegate_to: "{{ pve_firewall_api_host }}"
+  check_mode: false
+  changed_when: false
+  ansible.builtin.command:
+    argv:
+      - pvesh
+      - get
+      - "{{ pvefw_path }}/firewall/rules"
+      - --output-format
+      - json
+  register: pvefw_rules_raw
+
+# Only the rules carrying the role's comment prefix are compared and
+# replaced.
+- name: "Compare the rules role owns with wanted ones"
+  vars:
+    _managed: >-
+      {{ pvefw_rules_raw.stdout | from_json
+      | selectattr('comment', 'defined')
+      | selectattr('comment', 'match',
+      pve_firewall_comment_prefix | regex_escape) | list }}
+  ansible.builtin.set_fact:
+    pvefw_managed: "{{ _managed }}"
+    pvefw_rules_differ: >-
+      {{ (_managed | map(attribute='comment') | list)
+      != (pvefw_desired | map(attribute='comment') | list)
+      or (_managed | map(attribute='proto', default='') | list)
+      != (pvefw_desired | map(attribute='proto') | list)
+      or (_managed | map(attribute='dport', default='') | map('string')
+      | list) != (pvefw_desired | map(attribute='dport') | list)
+      or (_managed | map(attribute='source', default='') | map('string')
+      | list) != (pvefw_desired | map(attribute='source') | list) }}
+
+- name: "Remove the rules the role owns, as they differ"
+  when: pvefw_rules_differ | bool
+  delegate_to: "{{ pve_firewall_api_host }}"
+  changed_when: true
+  ansible.builtin.command:
+    argv:
+      - pvesh
+      - delete
+      - "{{ pvefw_path }}/firewall/rules/{{ item.pos }}"
+  loop: "{{ pvefw_managed | sort(attribute='pos', reverse=true) }}"
+  loop_control:
+    label: "{{ item.pos }} {{ item.comment }}"
+
+- name: "Add wanted rules"
+  when: pvefw_rules_differ | bool
+  delegate_to: "{{ pve_firewall_api_host }}"
+  changed_when: true
+  ansible.builtin.command:
+    argv: >-
+      {{ ['pvesh', 'create', pvefw_path ~ '/firewall/rules',
+      '--type', 'in', '--action', 'ACCEPT', '--enable', '1',
+      '--proto', item.proto, '--comment', item.comment]
+      + (['--dport', item.dport] if item.dport | length > 0 else [])
+      + (['--source', item.source] if item.source | length > 0 else [])
+      + (['--icmp-type', item.icmp_type]
+      if item.icmp_type | length > 0 else []) }}
+  loop: "{{ pvefw_desired }}"
+  loop_control:
+    label: "{{ item.comment }}"
+
+- name: "Read firewall options"
+  delegate_to: "{{ pve_firewall_api_host }}"
+  check_mode: false
+  changed_when: false
+  ansible.builtin.command:
+    argv:
+      - pvesh
+      - get
+      - "{{ pvefw_path }}/firewall/options"
+      - --output-format
+      - json
+  register: pvefw_options_raw
+
+# A node has no policy or dhcp option: the policies are the cluster's, and
+# the cluster has no ndp option.
+- name: "Compute wanted options"
+  vars:
+    _now: "{{ pvefw_options_raw.stdout | from_json }}"
+    _enable:
+      enable: "{{ 1 if pve_firewall_enable | bool else 0 }}"
+    _ndp:
+      ndp: "{{ 1 if pve_firewall_ndp | bool else 0 }}"
+    _policies:
+      policy_in: "{{ pve_firewall_policy_in }}"
+      policy_out: "{{ pve_firewall_policy_out }}"
+    _dhcp:
+      dhcp: "{{ 1 if pve_firewall_dhcp | bool else 0 }}"
+    _wanted: >-
+      {{ _enable
+      | combine(_ndp if pve_firewall_scope != 'cluster' else {})
+      | combine(_policies if pve_firewall_scope != 'node' else {})
+      | combine(_dhcp if pve_firewall_scope == 'guest' else {}) }}
+  ansible.builtin.set_fact:
+    pvefw_options_args: >-
+      {%- set out = [] -%}
+      {%- for k, v in _wanted.items() -%}
+      {%- if _now[k] | d('') | string != v | string -%}
+      {%- set _ = out.extend(['--' ~ k, v | string]) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{- out -}}
+
+- name: "Set options that differ"
+  when: pvefw_options_args | length > 0
+  delegate_to: "{{ pve_firewall_api_host }}"
+  changed_when: true
+  ansible.builtin.command:
+    argv: >-
+      {{ ['pvesh', 'set', pvefw_path ~ '/firewall/options']
+      + pvefw_options_args }}
+
+# 'command' tasks are skipped under --check: this is the dry run.
+- name: "Report what would change"
+  when:
+    - ansible_check_mode
+    - pvefw_rules_differ | bool or pvefw_options_args | length > 0
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'Rules to replace: ' ~ (pvefw_desired
+      | map(attribute='comment') | join(', '))
+      if pvefw_rules_differ | bool else 'Rules are in place.' }}
+      {{ 'Options to set: ' ~ pvefw_options_args | join(' ')
+      if pvefw_options_args | length > 0 else '' }}
+
+- name: "Set or report the firewall flag of the guest's NICs"
+  when: pve_firewall_scope == 'guest'
+  ansible.builtin.include_tasks:
+    file: guest-nics.yml
+    apply:
+      tags:
+        - guest-nics
+  tags:
+    - guest-nics
+
+- name: "Read the cluster firewall options"
+  when: pve_firewall_scope != 'cluster'
+  delegate_to: "{{ pve_firewall_api_host }}"
+  check_mode: false
+  changed_when: false
+  run_once: true
+  ansible.builtin.command:
+    argv:
+      - pvesh
+      - get
+      - /cluster/firewall/options
+      - --output-format
+      - json
+  register: pvefw_cluster_raw
+
+- name: "Warn when the cluster firewall is off"
+  when:
+    - pve_firewall_scope != 'cluster'
+    - (pvefw_cluster_raw.stdout | from_json).enable | d(0) | int != 1
+  ansible.builtin.debug:
+    msg: >-
+      The firewall of the cluster is off: no rule of
+      {{ pve_firewall_name if pve_firewall_scope == 'guest'
+      else pve_firewall_node }} applies yet.
+
+# vim: ft=yaml.ansible

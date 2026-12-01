@@ -1,0 +1,27 @@
+---
+# The target may be a guest of this very host (it is not up when open-iscsi runs at boot): the login then times out,
+# the unit fails and the host reports a failed unit. A retry lets the unit succeed once the target answers.
+- name: "Create the drop-in directory of open-iscsi"
+  ansible.builtin.file:
+    path: /etc/systemd/system/open-iscsi.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: "Retry the iSCSI login at boot"
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/open-iscsi.service.d/retry.conf
+    content: |
+      [Service]
+      Restart=on-failure
+      RestartSec={{ pve_truenas_plugin_iscsi_retry_seconds }}
+    owner: root
+    group: root
+    mode: "0644"
+  register: _pve_truenas_plugin_retry
+
+- name: "Reload systemd after the retry drop-in"
+  when: _pve_truenas_plugin_retry.changed
+  ansible.builtin.systemd_service:
+    daemon_reload: true

@@ -1,0 +1,13 @@
+---
+# Sets 'pve_truenas_plugin_iscsi_initiator' from the host's initiator file, for the caller to pass to the TrueNAS side (the access list of the target).
+- name: "Read the initiator name"
+  check_mode: false
+  ansible.builtin.slurp:
+    src: /etc/iscsi/initiatorname.iscsi
+  register: _pve_truenas_plugin_initiator
+
+- name: "Keep the initiator name"
+  ansible.builtin.set_fact:
+    pve_truenas_plugin_iscsi_initiator: "{{ (_pve_truenas_plugin_initiator.content | b64decode | regex_search('InitiatorName=(\\S+)', '\\1'))[0] }}"
+
+# vim: ft=yaml.ansible

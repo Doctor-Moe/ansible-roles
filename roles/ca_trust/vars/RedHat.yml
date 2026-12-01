@@ -1,0 +1,5 @@
+---
+ca_trust_dir: /etc/pki/ca-trust/source/anchors
+ca_trust_update_command: update-ca-trust extract
+
+# vim: ft=yaml.ansible

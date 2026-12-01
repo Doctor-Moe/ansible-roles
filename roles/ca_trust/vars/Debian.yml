@@ -1,0 +1,5 @@
+---
+ca_trust_dir: /usr/local/share/ca-certificates
+ca_trust_update_command: update-ca-certificates
+
+# vim: ft=yaml.ansible

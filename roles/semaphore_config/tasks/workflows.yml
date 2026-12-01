@@ -61,8 +61,7 @@
     headers: "{{ semaphore_config_headers }}"
     body_format: json
     body: >-
-      {{ item.item | semaphore_workflow_body(
-      semaphore_config_pid | int, step_ids, live.id | default(none)) }}
+      {{ item.item | semaphore_workflow_body(semaphore_config_pid | int, step_ids, live.id | default(none)) }}
     status_code: [201, 204]
     validate_certs: "{{ semaphore_config_validate_certs }}"
   changed_when: true

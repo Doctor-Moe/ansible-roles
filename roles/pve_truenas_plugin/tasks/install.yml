@@ -1,0 +1,72 @@
+---
+- name: "Create the keyring directory"
+  ansible.builtin.file:
+    path: "{{ pve_truenas_plugin_apt_key_path | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: "Fetch the signing key of the repository"
+  ansible.builtin.get_url:
+    url: "{{ pve_truenas_plugin_apt_key_url }}"
+    dest: "{{ pve_truenas_plugin_apt_key_path }}"
+    mode: "0644"
+
+- name: "Declare the package repository"
+  ansible.builtin.deb822_repository:
+    name: truenas-proxmox-plugin
+    types: [deb]
+    uris: "{{ pve_truenas_plugin_apt_uri }}"
+    suites: ["{{ pve_truenas_plugin_apt_suite if pve_truenas_plugin_apt_suite | length > 0 else ansible_facts.distribution_release }}"]
+    components: [main]
+    architectures: [amd64]
+    signed_by: "{{ pve_truenas_plugin_apt_key_path }}"
+    state: present
+  register: _pve_truenas_plugin_repository
+
+# The policy is read in the C locale: the labels below are translated otherwise.
+# cache_valid_time below would keep a recent index that does not list the package yet (the repository
+# was declared after the last refresh), so the index is refreshed when the package has no candidate.
+- name: "Look for a candidate of the plugin package"
+  check_mode: false
+  changed_when: false
+  environment:
+    LC_ALL: C
+  ansible.builtin.command:
+    argv: [apt-cache, policy, truenas-proxmox-plugin]
+  register: _pve_truenas_plugin_policy
+
+- name: "Note whether the package has a candidate"
+  ansible.builtin.set_fact:
+    _pve_truenas_plugin_no_candidate: "{{ 'Candidate: (none)' in _pve_truenas_plugin_policy.stdout or _pve_truenas_plugin_policy.stdout | length == 0 }}"
+
+- name: "Refresh the package index while the package has no candidate"
+  when: _pve_truenas_plugin_no_candidate | bool
+  ansible.builtin.apt:
+    update_cache: true
+
+- name: "Report the installed and the available version"
+  vars:
+    _installed: "{{ _pve_truenas_plugin_policy.stdout | regex_search('Installed: (\\S+)', '\\1') | default(['(none)'], true) | first }}"
+    _candidate: "{{ _pve_truenas_plugin_policy.stdout | regex_search('Candidate: (\\S+)', '\\1') | default(['(none)'], true) | first }}"
+  ansible.builtin.debug:
+    msg: >-
+      truenas-proxmox-plugin installed {{ _installed }}, repository {{ _candidate }}{{
+      ': a newer release exists, set pve_truenas_plugin_upgrade to install it'
+      if _installed != '(none)' and _candidate != '(none)' and _installed != _candidate
+      and not pve_truenas_plugin_upgrade and pve_truenas_plugin_version | length == 0 else '' }}
+
+# A check run writes neither the repository nor the index, so it cannot see the package yet.
+- name: "Say that the package install follows the repository declaration"
+  when: ansible_check_mode and (_pve_truenas_plugin_repository is changed or _pve_truenas_plugin_no_candidate | bool)
+  ansible.builtin.debug:
+    msg: "The repository and the package index would be updated first; the package would then be installed (not simulated)."
+
+- name: "Install the plugin package"
+  when: not (ansible_check_mode and (_pve_truenas_plugin_repository is changed or _pve_truenas_plugin_no_candidate | bool))
+  ansible.builtin.apt:
+    name: "truenas-proxmox-plugin{{ '=' ~ pve_truenas_plugin_version if pve_truenas_plugin_version | length > 0 else '' }}"
+    state: "{{ 'latest' if pve_truenas_plugin_upgrade and pve_truenas_plugin_version | length == 0 else 'present' }}"
+    update_cache: true
+    cache_valid_time: 3600
+  register: _pve_truenas_plugin_package
+  notify: Restart the PVE API daemons

@@ -30,6 +30,10 @@ Idempotent Ansible roles that reconcile appliances and services through their RE
 | [`truenas_storage`](roles/truenas_storage) | Prepares a TrueNAS SCALE server to serve Proxmox VE disks over iSCSI, for the storage plugin installed by the pvetruenasplugin role. |
 | [`truenas_ipa`](roles/truenas_ipa) | Sets the directory service of a TrueNAS server through the TrueNAS API (directoryservices.update), for identities only, in one of two ways |
 | [`truenas_certificate`](roles/truenas_certificate) | Installs a certificate from FreeIPA as the web UI certificate of a TrueNAS SCALE server. |
+| [`ca_trust`](roles/ca_trust) | Adds certificate authorities to the system trust store, for a host that cannot or should not be enrolled in the directory that issues them (a hypervisor, an appliance, a build machine). |
+| [`pve_qdevice`](roles/pve_qdevice) | Gives a two-node Proxmox VE cluster a third vote |
+| [`pve_truenas_plugin`](roles/pve_truenas_plugin) | Installs the TrueNAS storage plugin (truenas-proxmox-plugin) on Proxmox VE hosts from its signed package repository, and declares the TrueNAS storages (iSCSI or NVMe/TCP zvols driven through the TrueNAS API) in the PVE storage configuration. |
+| [`pve_firewall`](roles/pve_firewall) | Manages the firewall rules and options of one Proxmox VE guest (LXC container or QEMU VM), of one PVE node or of the cluster, through pvesh run on a node of the cluster. |
 
 The `opnsense_*` roles depend on `opnsense_api`, which depends on `rest_endpoint`; the others stand alone.
 

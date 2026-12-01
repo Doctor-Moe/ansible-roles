@@ -57,8 +57,8 @@
       'line': 'task template ' ~ item.name ~ ': ' ~ op
       ~ (' [existing: ' ~ (semaphore_config_tpls_live | list | join(', ') or 'none') ~ ']' if op == 'create' else '')
       ~ (' (' ~ differs | join(', ') ~ ')' if op == 'update' else '')}] }}
-  loop: "{{ semaphore_config_project.templates | default([]) | rejectattr('state', 'defined') | list
-    + (semaphore_config_project.templates | default([]) | selectattr('state', 'defined') | rejectattr('state', 'eq', 'absent') | list) }}"
+  loop: "{{ semaphore_config_project.templates | default([]) | rejectattr('state', 'defined') | list + (semaphore_config_project.templates | default([]) | selectattr('state',
+    'defined') | rejectattr('state', 'eq', 'absent') | list) }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -96,18 +96,9 @@
     headers: "{{ semaphore_config_headers }}"
     body_format: json
     body: >-
-      {{ live | combine({
-      'project_id': semaphore_config_pid | int,
-      'name': item.item.name,
-      'app': item.item.app | default('ansible'),
-      'playbook': item.item.playbook,
-      'description': item.item.description | default(''),
-      'repository_id': repo_id | int,
-      'inventory_id': inv_id | int,
-      'environment_id': env_ids | first | default(none),
-      'environment_ids': env_ids,
-      'survey_vars': item.item.survey | default([]) | semaphore_survey})
-      | combine(item.item | semaphore_template_options(live)) }}
+      {{ live | combine({'project_id': semaphore_config_pid | int, 'name': item.item.name, 'app': item.item.app | default('ansible'), 'playbook': item.item.playbook,
+      'description': item.item.description | default(''), 'repository_id': repo_id | int, 'inventory_id': inv_id | int, 'environment_id': env_ids | first | default(none),
+      'environment_ids': env_ids, 'survey_vars': item.item.survey | default([]) | semaphore_survey}) | combine(item.item | semaphore_template_options(live)) }}
     status_code: [201, 204]
     validate_certs: "{{ semaphore_config_validate_certs }}"
   changed_when: true
@@ -148,16 +139,10 @@
 - name: "Remember identifiers of templates"
   ansible.builtin.set_fact:
     semaphore_config_template_ids: >-
-      {{ semaphore_config_template_ids | default([]) + [{
-      'project': semaphore_config_project.name,
-      'project_id': semaphore_config_pid | int,
-      'name': item.name,
-      'template_id': semaphore_config_tpls_live[item.name].id,
-      'repository': item.repository,
-      'repository_id': semaphore_config_repos_live[item.repository].id,
-      'playbook': item.playbook}] }}
-  loop: "{{ semaphore_config_project.templates | default([])
-    | selectattr('repository', 'defined') | list }}"
+      {{ semaphore_config_template_ids | default([]) + [{'project': semaphore_config_project.name, 'project_id': semaphore_config_pid | int, 'name': item.name, 'template_id':
+      semaphore_config_tpls_live[item.name].id, 'repository': item.repository, 'repository_id': semaphore_config_repos_live[item.repository].id, 'playbook': item.playbook}]
+      }}
+  loop: "{{ semaphore_config_project.templates | default([]) | selectattr('repository', 'defined') | list }}"
   loop_control:
     label: "{{ item.name }}"
   when: >-

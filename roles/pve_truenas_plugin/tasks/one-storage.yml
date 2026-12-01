@@ -1,0 +1,129 @@
+---
+# The plugin keeps its API key and CHAP password out of reach of 'pvesh get', and may print them in its
+# answer: nothing that holds the answer is ever shown (no_log), and the comparison below leaves them out.
+- name: "Read the current definition of the storage"
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  no_log: true
+  ansible.builtin.command:
+    argv: [pvesh, get, "/storage/{{ _storage.id }}", --output-format, json]
+  register: _pve_truenas_plugin_current
+
+- name: "Compute wanted settings and what differs"
+  no_log: true
+  ansible.builtin.set_fact:
+    _pve_truenas_plugin_want: >-
+      {{ ({
+        'tn_api_host': _storage.api_host,
+        'tn_dataset': _storage.dataset,
+        'tn_discovery_portal': _storage.discovery_portal,
+        'tn_api_insecure': '1' if _storage.api_insecure | default(false) else '0',
+        'content': _storage.content | default('images,rootdir'),
+        'shared': '1' if _storage.shared | default(false) else '0',
+      }
+      | combine({'tn_target_iqn': _storage.target_iqn} if _storage.target_iqn is defined else {})
+      | combine({'tn_subsystem_nqn': _storage.subsystem_nqn} if _storage.subsystem_nqn is defined else {})
+      | combine({'tn_transport_mode': _storage.transport_mode} if _storage.transport_mode is defined else {})
+      | combine({'tn_api_port': _storage.api_port} if _storage.api_port is defined else {})
+      | combine({'tn_api_scheme': _storage.api_scheme} if _storage.api_scheme is defined else {})
+      | combine({'tn_chap_user': _storage.chap_user} if _storage.chap_user is defined else {})
+      | combine({'nodes': _storage.nodes | join(',')} if _storage.nodes is defined else {})) }}
+    _pve_truenas_plugin_have: >-
+      {{ (_pve_truenas_plugin_current.stdout | from_json) if _pve_truenas_plugin_current.rc == 0 else {} }}
+
+# The plugin returns lists (content, nodes) in no fixed order, which differs between nodes of a cluster: they compare as sets.
+- name: "List settings that differ"
+  no_log: true
+  ansible.builtin.set_fact:
+    _pve_truenas_plugin_diff: >-
+      {%- set out = [] -%}
+      {%- for k, v in _pve_truenas_plugin_want.items() -%}
+      {%-   if k in ['content', 'nodes'] -%}
+      {%-     set differs = ((_pve_truenas_plugin_have.get(k) | default('', true) | string).split(',') | sort) != ((v | string).split(',') | sort) -%}
+      {%-   else -%}
+      {%-     set differs = (_pve_truenas_plugin_have.get(k) | string) != (v | string) -%}
+      {%-   endif -%}
+      {%-   if differs -%}
+      {%-     set _ = out.append(k) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ out }}
+    _pve_truenas_plugin_exists: "{{ _pve_truenas_plugin_current.rc == 0 }}"
+
+# 'pvesm set' refuses the settings that name the volumes' home (the discovery portal, the dataset, the target): the
+# storage is removed and added again, which leaves the data on the server and detaches what uses it.
+- name: "Note whether a fixed setting differs"
+  ansible.builtin.set_fact:
+    _pve_truenas_plugin_fixed_diff: "{{ _pve_truenas_plugin_diff | intersect(pve_truenas_plugin_fixed_options) }}"
+
+- name: "Refuse to change a fixed setting of a storage that may be in use"
+  when:
+    - _pve_truenas_plugin_exists
+    - _pve_truenas_plugin_fixed_diff | length > 0
+    - not pve_truenas_plugin_recreate
+  ansible.builtin.fail:
+    msg: >-
+      {{ _storage.id }}: {{ _pve_truenas_plugin_fixed_diff | join(', ') }} cannot be changed with pvesm set. Set
+      pve_truenas_plugin_recreate once nothing uses the storage, so that it is removed and added again.
+
+- name: "Remove the storage to add it again"
+  when:
+    - _pve_truenas_plugin_exists
+    - _pve_truenas_plugin_fixed_diff | length > 0
+    - pve_truenas_plugin_recreate
+  ansible.builtin.command:
+    argv: [pvesm, remove, "{{ _storage.id }}"]
+  changed_when: true
+
+- name: "Note that the storage is gone"
+  when:
+    - _pve_truenas_plugin_exists
+    - _pve_truenas_plugin_fixed_diff | length > 0
+    - pve_truenas_plugin_recreate
+  ansible.builtin.set_fact:
+    _pve_truenas_plugin_exists: "{{ ansible_check_mode }}"
+
+- name: "Report what is to be done"
+  ansible.builtin.debug:
+    msg: >-
+      Storage {{ _storage.id }}:
+      {{ 'to be added' if not _pve_truenas_plugin_exists
+      else ('differs on ' ~ (_pve_truenas_plugin_diff | join(', ')) if _pve_truenas_plugin_diff | length > 0
+      else 'as declared') }}{{ ', secrets rewritten' if pve_truenas_plugin_set_secrets and _pve_truenas_plugin_exists else '' }}
+
+- name: "Add the storage"
+  when: not _pve_truenas_plugin_exists
+  no_log: true
+  ansible.builtin.command:
+    argv: >-
+      {%- set out = ['pvesm', 'add', 'truenasplugin', _storage.id] -%}
+      {%- for k, v in _pve_truenas_plugin_want.items() -%}
+      {%-   set _ = out.extend(['--' ~ k, v | string]) -%}
+      {%- endfor -%}
+      {%- set _ = out.extend(['--tn_api_key', _storage.api_key]) -%}
+      {%- if _storage.chap_password is defined -%}
+      {%-   set _ = out.extend(['--tn_chap_password', _storage.chap_password]) -%}
+      {%- endif -%}
+      {{ out }}
+  changed_when: true
+
+- name: "Change the storage"
+  when:
+    - _pve_truenas_plugin_exists
+    - (_pve_truenas_plugin_diff | length > 0) or pve_truenas_plugin_set_secrets
+  no_log: true
+  ansible.builtin.command:
+    argv: >-
+      {%- set out = ['pvesm', 'set', _storage.id] -%}
+      {%- for k in _pve_truenas_plugin_diff -%}
+      {%-   set _ = out.extend(['--' ~ k, _pve_truenas_plugin_want[k] | string]) -%}
+      {%- endfor -%}
+      {%- if pve_truenas_plugin_set_secrets -%}
+      {%-   set _ = out.extend(['--tn_api_key', _storage.api_key]) -%}
+      {%-   if _storage.chap_password is defined -%}
+      {%-     set _ = out.extend(['--tn_chap_password', _storage.chap_password]) -%}
+      {%-   endif -%}
+      {%- endif -%}
+      {{ out }}
+  changed_when: true

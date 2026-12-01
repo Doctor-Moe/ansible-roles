@@ -8,9 +8,7 @@
     that:
       - semaphore_config_purge_keep_days | int >= 0
       - semaphore_config_purge_keep_last | int >= 0
-      - semaphore_config_api_token | length > 0
-        or (semaphore_config_admin | length > 0
-        and semaphore_config_admin_password | length > 0)
+      - semaphore_config_api_token | length > 0 or (semaphore_config_admin | length > 0 and semaphore_config_admin_password | length > 0)
     fail_msg: >-
       Give 'semaphore_config_purge_keep_days' and
       'semaphore_config_purge_keep_last' as whole numbers, and either
